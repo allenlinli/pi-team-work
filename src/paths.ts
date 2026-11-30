@@ -6,8 +6,10 @@
  * still in the legacy layout, keeps everything in `.ttt`.
  */
 
-import { existsSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { compareVersions, type Runner } from "./ttt.ts";
 
 export const PATHS_TTT = "3.21.0";
@@ -80,28 +82,105 @@ export async function lookupPaths(runner: Runner, env: NodeJS.ProcessEnv, cwd: s
 	}
 }
 
-/** The files whose presence decides ttt's layout (legacy or personal, shared or not). */
-function layoutStamp(dir: string): string {
-	return ["project.toon", "config.toon", "local.toon", ".env"].map((name) => (existsSync(join(dir, name)) ? "1" : "0")).join("");
+/**
+ * Which ttt would run: the resolved file behind `TTT_BIN` or `ttt` on PATH,
+ * with its mtime and size, so another binary or an upgrade in place is
+ * noticed. A few stats, no spawn.
+ */
+export function binaryIdentity(vars: NodeJS.ProcessEnv): string {
+	const bin = vars.TTT_BIN?.trim() || "ttt";
+	const candidates = bin.includes("/") ? [bin] : (vars.PATH ?? "").split(delimiter).filter(Boolean).map((folder) => join(folder, bin));
+	for (const candidate of candidates) {
+		try {
+			const file = realpathSync(candidate);
+			const stat = statSync(file);
+			if (stat.isFile()) return `${file}:${stat.mtimeMs}:${stat.size}`;
+		} catch {
+			// Not here.
+		}
+	}
+	return `missing:${bin}`;
+}
+
+/** ttt's config home (personal-paths.ts configHome): TTT_CONFIG_HOME, else APPDATA or XDG_CONFIG_HOME (default ~/.config), plus `ttt`. */
+function configHome(vars: NodeJS.ProcessEnv, cwd: string): string {
+	if (vars.TTT_CONFIG_HOME) return resolve(cwd, vars.TTT_CONFIG_HOME);
+	const home = vars.HOME?.trim() || homedir();
+	if (process.platform === "win32") return join(vars.APPDATA || join(home, "AppData", "Roaming"), "ttt");
+	return join(vars.XDG_CONFIG_HOME || join(home, ".config"), "ttt");
+}
+
+const real = (path: string) => {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolve(path);
+	}
+};
+
+export interface CacheProject {
+	/** The physical checkout. */
+	checkout: string;
+	/** The decision key: the main checkout of a verified worktree, else the checkout. */
+	key: string;
+}
+
+/**
+ * Where ttt 3.21 would keep this workspace's personal files, worked out as
+ * its personal-paths.ts does (the main checkout of a verified worktree, else
+ * the folder holding the workspace). Used only to notice a layout change
+ * while ttt reports the legacy layout, which does not name that folder.
+ */
+function expectedPersonalDir(vars: NodeJS.ProcessEnv, cwd: string, dir: string, project: CacheProject): string {
+	const root = real(dirname(dir));
+	const key = root === project.checkout ? project.key : root;
+	return join(configHome(vars, cwd), "projects", createHash("sha256").update(key).digest("hex"));
+}
+
+/** Which layout-deciding files exist: in `.ttt` and in each personal folder. */
+function layoutStamp(dir: string, personal: string[]): string {
+	const files = [
+		...["project.toon", "config.toon", "local.toon", ".env"].map((name) => join(dir, name)),
+		...personal.flatMap((folder) => ["config.toon", "local.toon", ".env"].map((name) => join(folder, name))),
+	];
+	return files.map((file) => (existsSync(file) ? "1" : "0")).join("");
+}
+
+export interface PathsCache {
+	lookup(vars: NodeJS.ProcessEnv, cwd: string, project: CacheProject, dir: string): Promise<TttPaths>;
+	/** Forget every lookup, as after a setup that ran. */
+	clear(): void;
 }
 
 /**
  * The paths for the `.ttt` directory `dir` seen from `cwd`, looked up through
  * ttt at most once per folder and layout: again only when the workspace, the
- * checkout, the variables that move it (TOON_DIR, TTT_CONFIG_HOME,
- * XDG_CONFIG_HOME, APPDATA, HOME), or the files in `.ttt` that decide the
- * layout change. A failed lookup is kept too, so ttt is not run every turn;
- * until then the legacy layout is read.
+ * checkout, the ttt binary, the variables that move the files (TOON_DIR,
+ * TTT_CONFIG_HOME, XDG_CONFIG_HOME, APPDATA, HOME), or the layout-deciding
+ * files in `.ttt` or the personal folder change, or after clear(). A failed
+ * lookup is kept too, so ttt is not run every turn; the legacy layout is read
+ * then.
  */
-export function createPathsCache(runner: Runner) {
-	const entries = new Map<string, { key: string; paths: Promise<TttPaths | undefined> }>();
-	return async (env: NodeJS.ProcessEnv, cwd: string, checkout: string, dir: string): Promise<TttPaths> => {
-		const key = JSON.stringify([dir, checkout, env.TOON_DIR, env.TTT_CONFIG_HOME, env.XDG_CONFIG_HOME, env.APPDATA, env.HOME, layoutStamp(dir)]);
-		let entry = entries.get(cwd);
-		if (entry?.key !== key) {
-			entry = { key, paths: lookupPaths(runner, env, cwd) };
-			entries.set(cwd, entry);
-		}
-		return (await entry.paths) ?? legacyPaths(dir);
+export function createPathsCache(runner: Runner): PathsCache {
+	interface Result {
+		paths: TttPaths | undefined;
+		stamp: string;
+	}
+	const entries = new Map<string, { key: string; result: Promise<Result> }>();
+	return {
+		clear: () => entries.clear(),
+		async lookup(vars, cwd, project, dir) {
+			const key = JSON.stringify([dir, project.checkout, project.key, binaryIdentity(vars), vars.TOON_DIR, vars.TTT_CONFIG_HOME, vars.XDG_CONFIG_HOME, vars.APPDATA, vars.HOME]);
+			const expected = expectedPersonalDir(vars, cwd, dir, project);
+			const personal = (paths: TttPaths | undefined) => [...new Set([expected, ...(paths && dirname(paths.config) !== dir ? [dirname(paths.config)] : [])])];
+			const entry = entries.get(cwd);
+			if (entry?.key === key) {
+				const kept = await entry.result;
+				if (layoutStamp(dir, personal(kept.paths)) === kept.stamp) return kept.paths ?? legacyPaths(dir);
+			}
+			const result = lookupPaths(runner, vars, cwd).then((paths) => ({ paths, stamp: layoutStamp(dir, personal(paths)) }));
+			entries.set(cwd, { key, result });
+			return (await result).paths ?? legacyPaths(dir);
+		},
 	};
 }

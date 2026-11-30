@@ -18,6 +18,7 @@ import { start } from "./actions/start.ts";
 import type { ActionResult } from "./actions/types.ts";
 import { Params, type TeamWorkParams } from "./params.ts";
 import { overrideName, resolveProject, sessionEnv } from "./project.ts";
+import { createPathsCache } from "./paths.ts";
 import { registerPrompt } from "./prompt.ts";
 import { type Capabilities, checkCapabilities, createTtt, REQUIRED_TTT, type Runner, spawnRunner, TeamWorkRefusal, type Ttt } from "./ttt.ts";
 
@@ -77,7 +78,9 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 	}
 
 	return (pi: ExtensionAPI) => {
-		registerPrompt(pi, baseEnv, runner);
+		// One cache for the status line; a setup that ran clears it, so the next turn reads the new layout.
+		const paths = createPathsCache(runner);
+		registerPrompt(pi, baseEnv, paths);
 		pi.registerTool({
 			name: TOOL_NAME,
 			label: "Team Work",
@@ -101,6 +104,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 							ui,
 							...(via ? { workspaceVia: via } : {}),
 						});
+						if (result.details.ran === true) paths.clear();
 						break;
 					case "decline":
 						result = await decline(project);

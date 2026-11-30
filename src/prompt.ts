@@ -13,11 +13,10 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { projectKey, readDecision } from "./decisions.ts";
-import { createPathsCache } from "./paths.ts";
+import type { PathsCache } from "./paths.ts";
 import { type Project, type Remote, resolveProject, sessionEnv } from "./project.ts";
 import { safeId, safePath } from "./sanitize.ts";
 import { type ProjectState, projectState, statusLine, type WorkspaceStatus, workspaceTarget } from "./status.ts";
-import type { Runner } from "./ttt.ts";
 
 export const SECTION = "team_work";
 export const SETUP_MESSAGE = "team-work-setup";
@@ -84,9 +83,8 @@ function declined(env: NodeJS.ProcessEnv, key: string): boolean {
 	}
 }
 
-export function registerPrompt(pi: ExtensionAPI, env: NodeJS.ProcessEnv, runner: Runner): void {
+export function registerPrompt(pi: ExtensionAPI, env: NodeJS.ProcessEnv, paths: PathsCache): void {
 	const projects = new Map<string, Promise<Project>>();
-	const paths = createPathsCache(runner);
 	const instructed = new Set<string>();
 
 	pi.on("before_agent_start", async (event, ctx) => {
@@ -102,7 +100,7 @@ export function registerPrompt(pi: ExtensionAPI, env: NodeJS.ProcessEnv, runner:
 		let state: ProjectState;
 		try {
 			const session = sessionEnv(env, ctx.cwd);
-			state = await projectState(session, ctx.cwd, resolved, (dir) => paths(session, ctx.cwd, resolved.checkout, dir));
+			state = await projectState(session, ctx.cwd, resolved, (dir) => paths.lookup(session, ctx.cwd, resolved, dir));
 		} catch {
 			// Never the exception's text: it can quote file contents.
 			event.systemPromptOptions.sections[SECTION] = "ttt: status unavailable (the decision record could not be read)";
