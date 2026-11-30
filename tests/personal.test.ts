@@ -9,8 +9,8 @@ import { createTeamWork } from "../src/index.ts";
 import { SECTION, SETUP_MESSAGE } from "../src/prompt.ts";
 import { fakeTtt, gitRepo, loadPi, type Rule, routingRunner } from "./helpers.ts";
 
-const INIT_HELP_321 = "ttt init\n  --create-labels\n  --json\n  --resolve\n  --team-id\n  --user-id\n  --share-project\n  --no-share-project\n";
-const INIT_HELP_320 = "ttt init\n  --create-labels\n  --json\n  --resolve\n  --team-id\n  --user-id\n";
+const VERSION_321 = "team-toon-tack v3.21.0\n";
+const VERSION_320 = "team-toon-tack v3.20.0\n";
 
 const GITHUB_PROJECT = { version: 1, source: { type: "github", github: { host: "github.com", repo: "acme/app", labels: { in_progress: "doing", in_review: "review" } } }, team: "app", teams: { app: { id: "APP", name: "app" } } };
 
@@ -34,8 +34,8 @@ function sharedClone(project: Record<string, unknown> = GITHUB_PROJECT) {
 	return { repo, work, personal, ttt, paths };
 }
 
-function setupPi(paths: Record<string, string>, extra: Rule[] = [], env: NodeJS.ProcessEnv = {}, help = INIT_HELP_321) {
-	const fake = fakeTtt([{ match: ["init", "--help"], stdout: help }, { match: ["config", "paths", "--json"], stdout: JSON.stringify(paths) }, ...extra, { match: ["init"], stdout: "ok\n" }], env);
+function setupPi(paths: Record<string, string>, extra: Rule[] = [], env: NodeJS.ProcessEnv = {}, version = VERSION_321) {
+	const fake = fakeTtt([{ match: ["--version"], stdout: version }, { match: ["config", "paths", "--json"], stdout: JSON.stringify(paths) }, ...extra, { match: ["init"], stdout: "ok\n" }], env);
 	const pi = loadPi(fake.env, createTeamWork({ env: fake.env, runner: routingRunner }));
 	return { fake, pi };
 }
@@ -146,7 +146,7 @@ test("a project.toon whose target is not a valid forge host or repo is refused",
 
 test("a shared project.toon with a ttt older than 3.21 is refused", async () => {
 	const c = sharedClone();
-	const { fake, pi } = setupPi(c.paths, [], {}, INIT_HELP_320);
+	const { fake, pi } = setupPi(c.paths, [], {}, VERSION_320);
 	await assert.rejects(pi.call({ action: "setup" }, { cwd: c.work, answer: true }), /needs ttt ≥3\.21\.0/);
 	assert.deepEqual(inits(fake), []);
 });
@@ -154,7 +154,7 @@ test("a shared project.toon with a ttt older than 3.21 is refused", async () => 
 // ---- the prompt in such a clone
 
 function promptPi(c: ReturnType<typeof sharedClone>) {
-	const fake = fakeTtt([{ match: ["config", "paths", "--json"], stdout: JSON.stringify(c.paths) }]);
+	const fake = fakeTtt([{ match: ["--version"], stdout: VERSION_321 }, { match: ["config", "paths", "--json"], stdout: JSON.stringify(c.paths) }]);
 	return { fake, pi: loadPi(fake.env) };
 }
 

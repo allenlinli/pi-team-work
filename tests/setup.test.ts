@@ -8,8 +8,8 @@ import { createTeamWork } from "../src/index.ts";
 import { SECTION } from "../src/prompt.ts";
 import { capsToon, fakeTtt, gitRepo, loadPi, type Rule, routingRunner, showToon } from "./helpers.ts";
 
-const INIT_HELP_320 = "ttt init\n  --create-labels   Create missing labels\n  --json   Print the result as JSON\n";
-const INIT_HELP_319 = "ttt init\n  --in-progress-label <name>   Existing label\n";
+const V320: Rule = { match: ["--version"], stdout: "team-toon-tack v3.20.0\n" };
+const V319: Rule = { match: ["--version"], stdout: "team-toon-tack v3.19.0\n" };
 const LABEL_HELP = "ttt label list|create|edit|bind\n  bind <in-progress|in-review|canceled> <name>\n";
 const GH_LABELS = JSON.stringify([
 	{ name: "type: bug", color: "d73a4a", description: "Something is broken" },
@@ -76,7 +76,7 @@ test("the record is not written into the repository", async () => {
 // ---- setup: local board
 
 test("setup of a local board runs `ttt init --source local -y` after confirmation and records configured", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "✅ Initialization complete!\n" }]);
+	const { fake, pi } = setupPi([V319, { match: ["init"], stdout: "✅ Initialization complete!\n" }]);
 	const repo = gitRepo();
 	writeFileSync(join(repo.work, ".gitignore"), ".ttt/\n");
 	const { text } = await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
@@ -92,7 +92,7 @@ test("setup of a local board runs `ttt init --source local -y` after confirmatio
 });
 
 test("setup passes the local board's team and user, and --force over an existing config", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }]);
+	const { fake, pi } = setupPi([V319, { match: ["init"], stdout: "ok" }]);
 	const repo = gitRepo();
 	writeFileSync(join(repo.work, ".gitignore"), ".ttt/\n");
 	mkdirSync(join(repo.work, ".ttt"));
@@ -103,7 +103,7 @@ test("setup passes the local board's team and user, and --force over an existing
 });
 
 test("setup runs nothing when the user says no, and without a UI returns the preview", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }]);
+	const { fake, pi } = setupPi([V319, { match: ["init"], stdout: "ok" }]);
 	const repo = gitRepo();
 	const no = await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: false });
 	assert.match(no.text, /did not confirm/);
@@ -115,7 +115,7 @@ test("setup runs nothing when the user says no, and without a UI returns the pre
 });
 
 test("setup warns when .ttt/ is not ignored by git", async () => {
-	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }]);
+	const { pi } = setupPi([V319, { match: ["init"], stdout: "ok" }]);
 	const repo = gitRepo();
 	const { text } = await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
 	assert.match(text, /NOT ignored by git: \.ttt\/config\.toon/);
@@ -124,7 +124,7 @@ test("setup warns when .ttt/ is not ignored by git", async () => {
 // ---- setup: forges and labels
 
 test("setup of GitHub without labels lists the repo's labels and proposes names in their style, running no init", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }]);
+	const { fake, pi } = setupPi([V320, { match: ["gh", "label", "list"], stdout: GH_LABELS }]);
 	const repo = githubClone();
 	const { text, details } = await pi.call({ action: "setup", source: "github" }, { cwd: repo.work });
 	assert.deepEqual(
@@ -144,7 +144,7 @@ test("setup of GitHub without labels lists the repo's labels and proposes names 
 
 test("setup binds existing GitHub labels without --create-labels", async () => {
 	const { fake, pi } = setupPi([
-		{ match: ["init", "--help"], stdout: INIT_HELP_320 },
+		V320,
 		{ match: ["gh", "label", "list"], stdout: GH_LABELS },
 		{ match: ["init"], stdout: JSON.stringify({ source: "github", repo: "wayne930242/skald", user: "wayne930242", labels: { in_progress: { name: "status: doing", action: "bound" }, in_review: { name: "type: feature", action: "bound" } } }) },
 	]);
@@ -167,7 +167,7 @@ test("setup binds existing GitHub labels without --create-labels", async () => {
 });
 
 test("setup refuses a label the repo lacks unless createLabels is set", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }]);
+	const { fake, pi } = setupPi([V320, { match: ["gh", "label", "list"], stdout: GH_LABELS }]);
 	const repo = githubClone();
 	await assert.rejects(
 		pi.call({ action: "setup", source: "github", labels: { inProgress: { name: "status: in progress" }, inReview: { name: "status: doing" } } }, { cwd: repo.work, answer: true }),
@@ -178,7 +178,7 @@ test("setup refuses a label the repo lacks unless createLabels is set", async ()
 
 test("setup creates new labels with --create-labels, then sets the colors it proposed", async () => {
 	const { fake, pi } = setupPi([
-		{ match: ["init", "--help"], stdout: INIT_HELP_320 },
+		V320,
 		{ match: ["label", "--help"], stdout: LABEL_HELP },
 		{ match: ["gh", "label", "list"], stdout: GH_LABELS },
 		{ match: ["label", "edit"], stdout: "edited" },
@@ -229,7 +229,7 @@ test("setup creates new labels with --create-labels, then sets the colors it pro
 });
 
 test("setup refuses createLabels on a ttt without --create-labels, naming 3.20.0, and never calls gh to create", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }]);
+	const { fake, pi } = setupPi([V319, { match: ["gh", "label", "list"], stdout: GH_LABELS }]);
 	const repo = githubClone();
 	await assert.rejects(
 		pi.call({ action: "setup", source: "github", createLabels: true, labels: { inProgress: { name: "status: in progress" }, inReview: { name: "status: in review" } } }, { cwd: repo.work, answer: true }),
@@ -244,7 +244,7 @@ test("setup refuses createLabels on a ttt without --create-labels, naming 3.20.0
 
 test("setup of GitLab maps the project, token auth, and the canceled label", async () => {
 	const { fake, pi } = setupPi([
-		{ match: ["init", "--help"], stdout: INIT_HELP_320 },
+		V320,
 		{ match: ["glab", "label", "list"], stdout: JSON.stringify([{ name: "Doing" }, { name: "Review" }, { name: "Won't do" }]) },
 		{ match: ["init"], stdout: "{}" },
 	], { GITLAB_TOKEN: "glpat-test-only" });
@@ -285,20 +285,20 @@ test("setup of GitLab maps the project, token auth, and the canceled label", asy
 });
 
 test("setup refuses a token value where an env var name belongs", async () => {
-	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }]);
+	const { pi } = setupPi([V320]);
 	const repo = githubClone();
 	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: "ghp_abc123secret" }, { cwd: repo.work }), /tokenEnv must name an environment variable/);
 });
 
 test("setup of Linear refuses without its key in the environment, and never takes a key argument", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }]);
+	const { fake, pi } = setupPi([V320]);
 	const repo = gitRepo();
 	await assert.rejects(pi.call({ action: "setup", source: "linear", team: "MP" }, { cwd: repo.work, answer: true }), /LINEAR_API_KEY/);
 	assert.deepEqual(initCalls(fake.work()), []);
 });
 
 test("setup of Linear with its key in the environment passes team and user only", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["init"], stdout: "ok" }], { LINEAR_API_KEY: "lin_test" });
+	const { fake, pi } = setupPi([V320, { match: ["init"], stdout: "ok" }], { LINEAR_API_KEY: "lin_test" });
 	const repo = gitRepo();
 	writeFileSync(join(repo.work, ".gitignore"), ".ttt/\n");
 	await pi.call({ action: "setup", source: "linear", team: "MP", user: "alice@example.com" }, { cwd: repo.work, answer: true });
@@ -307,7 +307,7 @@ test("setup of Linear with its key in the environment passes team and user only"
 });
 
 test("setup runs ttt init in the checkout's top folder", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }]);
+	const { fake, pi } = setupPi([V319, { match: ["init"], stdout: "ok" }]);
 	const repo = gitRepo();
 	mkdirSync(join(repo.work, "sub"));
 	await pi.call({ action: "setup", source: "local" }, { cwd: join(repo.work, "sub"), answer: true });
@@ -331,7 +331,7 @@ test("with TOON_DIR set, setup previews, checks, runs, and records that workspac
 	const toon = join(elsewhere, "ws");
 	mkdirSync(toon);
 	writeFileSync(join(toon, "config.toon"), "source:\n  type: local\n");
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }], { TOON_DIR: toon, LINEAR_TOON_DIR: "/somewhere/else" });
+	const { fake, pi } = setupPi([V319, { match: ["init"], stdout: "ok" }], { TOON_DIR: toon, LINEAR_TOON_DIR: "/somewhere/else" });
 	const repo = gitRepo();
 	await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
 	const message = pi.confirms[0]?.message ?? "";
@@ -347,7 +347,7 @@ test("with TOON_DIR set, setup previews, checks, runs, and records that workspac
 
 test("with TOON_DIR pointing at a new workspace, the checkout's own config is not overwritten", async () => {
 	const toon = join(mkdtempSync(join(tmpdir(), "team-work-toon-")), "ws");
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }], { TOON_DIR: toon });
+	const { fake, pi } = setupPi([V319, { match: ["init"], stdout: "ok" }], { TOON_DIR: toon });
 	const repo = gitRepo();
 	mkdirSync(join(repo.work, ".ttt"));
 	writeFileSync(join(repo.work, ".ttt", "config.toon"), "source:\n  type: local\n");
@@ -358,7 +358,7 @@ test("with TOON_DIR pointing at a new workspace, the checkout's own config is no
 });
 
 test("LINEAR_TOON_DIR, relative, resolves against the session folder as ttt does", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }], { LINEAR_TOON_DIR: "config/ttt" });
+	const { fake, pi } = setupPi([V319, { match: ["init"], stdout: "ok" }], { LINEAR_TOON_DIR: "config/ttt" });
 	const repo = gitRepo();
 	await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
 	const init = fake.calls().find((c) => c.argv[0] === "init" && !c.argv.includes("--help"));
@@ -367,7 +367,7 @@ test("LINEAR_TOON_DIR, relative, resolves against the session folder as ttt does
 });
 
 test("without TOON_DIR the run is pinned to the checkout's .ttt", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }]);
+	const { fake, pi } = setupPi([V319, { match: ["init"], stdout: "ok" }]);
 	const repo = gitRepo();
 	await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
 	const init = fake.calls().find((c) => c.argv[0] === "init" && !c.argv.includes("--help"));
@@ -387,7 +387,7 @@ test("the status line reads the TOON_DIR workspace", async () => {
 
 for (const bad of ["GHP_ABCDEF1234567890", "GITHUB_PAT_11ABCDEF", "GLPAT-XYZ123", "GHO_TOKEN_LIKE", "ghs_lowercase", "MY TOKEN", `A${"B".repeat(80)}`]) {
 	test(`setup refuses tokenEnv ${JSON.stringify(bad.slice(0, 12))}… without echoing it, before reading labels or previewing`, async () => {
-		const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }]);
+		const { fake, pi } = setupPi([V320, { match: ["gh", "label", "list"], stdout: GH_LABELS }]);
 		const repo = githubClone();
 		await assert.rejects(
 			pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: bad, labels: { inProgress: { name: "status: doing" }, inReview: { name: "type: feature" } } }, { cwd: repo.work, answer: true }),
@@ -403,7 +403,7 @@ for (const bad of ["GHP_ABCDEF1234567890", "GITHUB_PAT_11ABCDEF", "GLPAT-XYZ123"
 }
 
 test("a tokenEnv refusal offers the token variables already set, by name only", async () => {
-	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }], { GH_TOKEN: "ghp_secretvalue1", WORK_GITHUB_TOKEN: "ghp_secretvalue2", UNRELATED: "x" });
+	const { pi } = setupPi([V320], { GH_TOKEN: "ghp_secretvalue1", WORK_GITHUB_TOKEN: "ghp_secretvalue2", UNRELATED: "x" });
 	const repo = githubClone();
 	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: "ghp_pasted" }, { cwd: repo.work }), (error: Error) => {
 		assert.match(error.message, /set in pi's environment: GH_TOKEN, WORK_GITHUB_TOKEN/);
@@ -413,7 +413,7 @@ test("a tokenEnv refusal offers the token variables already set, by name only", 
 });
 
 test("the label step offers the token variables already set for token auth", async () => {
-	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }], { GITHUB_TOKEN: "ghp_secretvalue" });
+	const { pi } = setupPi([V320, { match: ["gh", "label", "list"], stdout: GH_LABELS }], { GITHUB_TOKEN: "ghp_secretvalue" });
 	const repo = githubClone();
 	const { text, details } = await pi.call({ action: "setup", source: "github" }, { cwd: repo.work });
 	assert.match(text, /Token variables set in pi's environment: GITHUB_TOKEN/);
@@ -424,19 +424,18 @@ test("the label step offers the token variables already set for token auth", asy
 // ---- F005: Trello's board and member are resolved through ttt and shown before the confirmation
 
 const TRELLO_ENV = { TRELLO_API_KEY: "k-test", TRELLO_TOKEN: "t-test" };
-const INIT_HELP_RESOLVE = `${INIT_HELP_320}  --resolve   Resolve the board and member, write nothing\n  --team-id <id>   The board id\n  --user-id <id>   The member id\n`;
 const RESOLVED = JSON.stringify({ board: { id: "5f1b2c", name: "Skald Dev" }, member: { id: "m77", username: "wayne930242", fullName: "Wei Hung" } });
 
 test("Trello setup needs both the board and the member", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_RESOLVE }], TRELLO_ENV);
+	const { fake, pi } = setupPi([V320], TRELLO_ENV);
 	const repo = gitRepo();
 	await assert.rejects(pi.call({ action: "setup", source: "trello", team: "Skald Dev" }, { cwd: repo.work, answer: true }), /Trello needs team \(the board\) and user \(the member\)/);
 	await assert.rejects(pi.call({ action: "setup", source: "trello", user: "wayne930242" }, { cwd: repo.work, answer: true }), /Trello needs team/);
 	assert.deepEqual(fake.work().filter((argv) => !argv.includes("--help")), []);
 });
 
-test("Trello setup on a ttt without init --resolve refuses naming 3.20.0", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }], TRELLO_ENV);
+test("Trello setup on a ttt before 3.20 (no init --resolve, --team-id, --user-id) refuses naming 3.20.0", async () => {
+	const { fake, pi } = setupPi([V319], TRELLO_ENV);
 	const repo = gitRepo();
 	await assert.rejects(pi.call({ action: "setup", source: "trello", team: "Skald Dev", user: "wayne930242" }, { cwd: repo.work, answer: true }), /needs ttt ≥3\.20\.0/);
 	assert.deepEqual(fake.work().filter((argv) => !argv.includes("--help")), []);
@@ -445,7 +444,7 @@ test("Trello setup on a ttt without init --resolve refuses naming 3.20.0", async
 test("a Trello board or member that matches none is refused with ttt's candidates, before any confirmation", async () => {
 	const { fake, pi } = setupPi(
 		[
-			{ match: ["init", "--help"], stdout: INIT_HELP_RESOLVE },
+			V320,
 			{ match: ["init", "--resolve"], code: 1, stderr: 'Error: no board named "Skald Dve". Boards: Skald Dev, Personal\n' },
 			{ match: ["init"], stdout: "ok" },
 		],
@@ -460,7 +459,7 @@ test("a Trello board or member that matches none is refused with ttt's candidate
 
 test("Trello setup shows the resolved board and member ids, then runs init by those ids", async () => {
 	const { fake, pi } = setupPi(
-		[{ match: ["init", "--help"], stdout: INIT_HELP_RESOLVE }, { match: ["init", "--resolve"], stdout: RESOLVED }, { match: ["init"], stdout: "ok" }],
+		[V320, { match: ["init", "--resolve"], stdout: RESOLVED }, { match: ["init"], stdout: "ok" }],
 		TRELLO_ENV,
 	);
 	const repo = gitRepo();
@@ -478,17 +477,10 @@ test("Trello setup shows the resolved board and member ids, then runs init by th
 	assert.ok(!JSON.stringify(fake.work()).includes("t-test"), "no key or token in argv");
 });
 
-test("Trello setup on a ttt with --resolve but without --team-id/--user-id refuses naming 3.20.0", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: `${INIT_HELP_320}  --resolve   Resolve\n` }], TRELLO_ENV);
-	const repo = gitRepo();
-	await assert.rejects(pi.call({ action: "setup", source: "trello", team: "Skald Dev", user: "wayne930242" }, { cwd: repo.work, answer: true }), /needs ttt ≥3\.20\.0/);
-	assert.deepEqual(fake.work().filter((argv) => !argv.includes("--help")), []);
-});
-
 test("a Trello board or member named like a flag still runs init by id", async () => {
 	const { fake, pi } = setupPi(
 		[
-			{ match: ["init", "--help"], stdout: INIT_HELP_RESOLVE },
+			V320,
 			{ match: ["init", "--resolve"], stdout: JSON.stringify({ board: { id: "b1", name: "--help" }, member: { id: "-m1", username: "--force", fullName: "X" } }) },
 			{ match: ["init"], stdout: "ok" },
 		],
@@ -502,7 +494,7 @@ test("a Trello board or member named like a flag still runs init by id", async (
 // ---- F004 (round 3): tokenEnv is one of the variables actually set, and never a credential's value
 
 test("setup refuses a well-formed tokenEnv that no variable in pi's environment holds, without echoing it", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }], { GH_TOKEN: "ghp_value" });
+	const { fake, pi } = setupPi([V320, { match: ["gh", "label", "list"], stdout: GH_LABELS }], { GH_TOKEN: "ghp_value" });
 	const repo = githubClone();
 	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: "ABC123DEF456XYZ" }, { cwd: repo.work }), (error: Error) => {
 		assert.match(error.message, /must be one of the variables set in pi's environment/);
@@ -515,7 +507,7 @@ test("setup refuses a well-formed tokenEnv that no variable in pi's environment 
 
 test("setup refuses a tokenEnv equal to a set credential's value, naming neither the value nor the input", async () => {
 	const secret = "ABCDEF0123456789TOKENVALUE";
-	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }], { CI_DEPLOY_TOKEN: secret });
+	const { pi } = setupPi([V320], { CI_DEPLOY_TOKEN: secret });
 	const repo = githubClone();
 	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: secret }, { cwd: repo.work }), (error: Error) => {
 		assert.match(error.message, /is the value of a credential variable/);
@@ -527,7 +519,7 @@ test("setup refuses a tokenEnv equal to a set credential's value, naming neither
 
 test("setup accepts a tokenEnv picked from the variables set", async () => {
 	const { fake, pi } = setupPi(
-		[{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }, { match: ["init"], stdout: "{}" }],
+		[V320, { match: ["gh", "label", "list"], stdout: GH_LABELS }, { match: ["init"], stdout: "{}" }],
 		{ WORK_GH_TOKEN: "ghp_value" },
 	);
 	const repo = githubClone();
@@ -544,7 +536,7 @@ test("setup accepts a tokenEnv picked from the variables set", async () => {
 test("from a subfolder, a relative TOON_DIR names the same workspace for setup, the status line, and later ttt calls", async () => {
 	const { fake, pi } = setupPi(
 		[
-			{ match: ["init", "--help"], stdout: INIT_HELP_319 },
+			V319,
 			{ match: ["init"], stdout: "ok" },
 			{ match: ["capabilities"], stdout: capsToon() },
 			{ match: ["show"], stdout: showToon() },
@@ -582,7 +574,7 @@ test("labels runs ttt with the session-resolved TOON_DIR", async () => {
 const CRED_VALUE = "LEAKED_TOKEN_VALUE";
 
 test("the credential-value refusal is a fixed message with no list of names", async () => {
-	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }], { CI_DEPLOY_TOKEN: CRED_VALUE, [CRED_VALUE]: "set", GH_TOKEN: "ghp_x" });
+	const { pi } = setupPi([V320], { CI_DEPLOY_TOKEN: CRED_VALUE, [CRED_VALUE]: "set", GH_TOKEN: "ghp_x" });
 	const repo = githubClone();
 	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: CRED_VALUE }, { cwd: repo.work }), (error: Error) => {
 		assert.equal(error.message, "setup: the token variable name (tokenEnv, or its default) is the value of a credential variable, not a variable's name; it is not shown. Nothing ran.");
@@ -591,7 +583,7 @@ test("the credential-value refusal is a fixed message with no list of names", as
 });
 
 test("the label step's token names leave out any name equal to a credential's value", async () => {
-	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }], {
+	const { pi } = setupPi([V320, { match: ["gh", "label", "list"], stdout: GH_LABELS }], {
 		CI_DEPLOY_TOKEN: CRED_VALUE,
 		[CRED_VALUE]: "set",
 		GH_TOKEN: "ghp_x",
@@ -604,7 +596,7 @@ test("the label step's token names leave out any name equal to a credential's va
 });
 
 test("other tokenEnv refusals leave such a name out of their list too", async () => {
-	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }], { CI_DEPLOY_TOKEN: CRED_VALUE, [CRED_VALUE]: "set", GH_TOKEN: "ghp_x" });
+	const { pi } = setupPi([V320], { CI_DEPLOY_TOKEN: CRED_VALUE, [CRED_VALUE]: "set", GH_TOKEN: "ghp_x" });
 	const repo = githubClone();
 	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: "NOT_SET_TOKEN" }, { cwd: repo.work }), (error: Error) => {
 		assert.match(error.message, /GH_TOKEN/);
@@ -616,7 +608,7 @@ test("other tokenEnv refusals leave such a name out of their list too", async ()
 // ---- F004 (round 5): the default token name is checked like an explicit one
 
 test("token auth without tokenEnv checks the default name, and refuses when it equals a credential's value", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }], { DEPLOY_SECRET: "GH_TOKEN", GH_TOKEN: "ghp_x" });
+	const { fake, pi } = setupPi([V320, { match: ["gh", "label", "list"], stdout: GH_LABELS }], { DEPLOY_SECRET: "GH_TOKEN", GH_TOKEN: "ghp_x" });
 	const repo = githubClone();
 	await assert.rejects(
 		pi.call({ action: "setup", source: "github", auth: "token", labels: { inProgress: { name: "status: doing" }, inReview: { name: "type: feature" } } }, { cwd: repo.work, answer: true }),
@@ -630,7 +622,7 @@ test("token auth without tokenEnv checks the default name, and refuses when it e
 });
 
 test("token auth without tokenEnv refuses when the default variable is not set", async () => {
-	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }], { WORK_GH_TOKEN: "ghp_x" });
+	const { fake, pi } = setupPi([V320, { match: ["gh", "label", "list"], stdout: GH_LABELS }], { WORK_GH_TOKEN: "ghp_x" });
 	const repo = githubClone();
 	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token" }, { cwd: repo.work }), /not set.*WORK_GH_TOKEN/s);
 	assert.deepEqual(fake.work().filter((argv) => argv[0] === "gh"), []);
@@ -638,7 +630,7 @@ test("token auth without tokenEnv refuses when the default variable is not set",
 
 test("token auth without tokenEnv runs with the checked default name, passed explicitly", async () => {
 	const { fake, pi } = setupPi(
-		[{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }, { match: ["init"], stdout: "{}" }],
+		[V320, { match: ["gh", "label", "list"], stdout: GH_LABELS }, { match: ["init"], stdout: "{}" }],
 		{ GH_TOKEN: "ghp_x" },
 	);
 	const repo = githubClone();
@@ -649,7 +641,7 @@ test("token auth without tokenEnv runs with the checked default name, passed exp
 });
 
 test("a tokenEnv refusal names no example variable that could equal a credential's value", async () => {
-	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }], { DEPLOY_SECRET: "GH_TOKEN", GH_TOKEN: "ghp_x" });
+	const { pi } = setupPi([V320], { DEPLOY_SECRET: "GH_TOKEN", GH_TOKEN: "ghp_x" });
 	const repo = githubClone();
 	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: "bad-name" }, { cwd: repo.work }), (error: Error) => {
 		assert.ok(!error.message.includes("GH_TOKEN"), error.message);

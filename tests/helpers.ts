@@ -95,7 +95,7 @@ export interface Fake {
 	agentDir: string;
 	env: NodeJS.ProcessEnv;
 	calls(): Call[];
-	/** The calls other than the capability check. */
+	/** The calls other than the capability check and the version probe. */
 	work(): string[][];
 }
 
@@ -114,7 +114,10 @@ export function fakeTtt(rules: Rule[], extraEnv: NodeJS.ProcessEnv = {}): Fake {
 		agentDir,
 		env: { PATH: process.env.PATH, HOME: process.env.HOME, TTT_BIN: FAKE_TTT, FAKE_TTT_DIR: dir, PI_CODING_AGENT_DIR: agentDir, ...extraEnv },
 		calls,
-		work: () => calls().map((c) => c.argv).filter((argv) => argv[0] !== "capabilities"),
+		work: () =>
+			calls()
+				.map((c) => c.argv)
+				.filter((argv) => argv[0] !== "capabilities" && !(argv.length === 1 && argv[0] === "--version")),
 	};
 }
 

@@ -15,7 +15,7 @@ test("the package registers one tool, team_work, and only the read-only prompt h
 	assert.equal(pi.tool.description, DESCRIPTION);
 });
 
-test("only src/prompt.ts subscribes to a pi event, and it can run nothing but `ttt config paths`", () => {
+test("only src/prompt.ts subscribes to a pi event, and it can run nothing but `ttt --version` and `ttt config paths`", () => {
 	const files = (dir: string): string[] =>
 		readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith(".ts") ? [join(dir, e.name)] : []));
 	for (const file of files("src")) {
@@ -27,7 +27,7 @@ test("only src/prompt.ts subscribes to a pi event, and it can run nothing but `t
 		}
 		if (file === join("src", "paths.ts")) {
 			const runs = [...source.matchAll(/\brunner\(\s*[a-z]+,\s*(\[[^\]]*\])/g)].map((m) => m[1]);
-			assert.deepEqual(runs, ['["config", "paths", "--json"]'], "paths.ts runs only the read-only paths lookup");
+			assert.deepEqual(runs, ['["--version"]', '["config", "paths", "--json"]'], "paths.ts runs only the offline version probe and the read-only paths lookup");
 		}
 		assert.doesNotMatch(source, /\bpi\.(on|events\.on)\s*\(/, `${file} subscribes to an event`);
 	}

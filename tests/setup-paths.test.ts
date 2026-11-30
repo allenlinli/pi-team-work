@@ -7,8 +7,8 @@ import { readDecision } from "../src/decisions.ts";
 import { createTeamWork } from "../src/index.ts";
 import { fakeTtt, gitRepo, loadPi, type Rule, routingRunner } from "./helpers.ts";
 
-const INIT_HELP_321 = "ttt init\n  --create-labels   Create missing labels\n  --json   Print the result as JSON\n  --share-project       Make .ttt/project.toon available to commit (never stages it)\n  --no-share-project    Keep project settings local (default without a terminal)\n";
-const INIT_HELP_320 = "ttt init\n  --create-labels   Create missing labels\n  --json   Print the result as JSON\n";
+const VERSION_321 = "team-toon-tack v3.21.0\n";
+const VERSION_320 = "team-toon-tack v3.20.0\n";
 
 /** A clone and the 3.21 paths ttt reports for it: personal files in a home folder, the rest in `.ttt`. */
 function clone321() {
@@ -33,8 +33,8 @@ function setupPi(rules: Rule[], extraEnv: NodeJS.ProcessEnv = {}) {
 	return { fake, pi };
 }
 
-const rules = (help: string, paths: Record<string, string>): Rule[] => [
-	{ match: ["init", "--help"], stdout: help },
+const rules = (version: string, paths: Record<string, string>): Rule[] => [
+	{ match: ["--version"], stdout: version },
 	{ match: ["config", "paths", "--json"], stdout: JSON.stringify(paths) },
 	{ match: ["init"], stdout: "ok\n" },
 ];
@@ -42,7 +42,7 @@ const initArgv = (fake: ReturnType<typeof fakeTtt>) => fake.work().find((argv) =
 
 test("setup keeps project settings local by default, and says so in the confirmation", async () => {
 	const c = clone321();
-	const { fake, pi } = setupPi(rules(INIT_HELP_321, c.paths));
+	const { fake, pi } = setupPi(rules(VERSION_321, c.paths));
 	await pi.call({ action: "setup", source: "local" }, { cwd: c.work, answer: true });
 	assert.deepEqual(initArgv(fake), ["init", "--source", "local", "-y", "--no-share-project"]);
 	const message = pi.confirms[0]?.message ?? "";
@@ -52,7 +52,7 @@ test("setup keeps project settings local by default, and says so in the confirma
 
 test("shareProject: true passes --share-project and shows it", async () => {
 	const c = clone321();
-	const { fake, pi } = setupPi(rules(INIT_HELP_321, c.paths));
+	const { fake, pi } = setupPi(rules(VERSION_321, c.paths));
 	await pi.call({ action: "setup", source: "local", shareProject: true }, { cwd: c.work, answer: true });
 	assert.ok(initArgv(fake).includes("--share-project"));
 	assert.ok(!initArgv(fake).includes("--no-share-project"));
@@ -61,7 +61,7 @@ test("shareProject: true passes --share-project and shows it", async () => {
 
 test("a ttt without --share-project refuses shareProject: true and passes no share flag otherwise", async () => {
 	const c = clone321();
-	const { fake, pi } = setupPi(rules(INIT_HELP_320, c.paths));
+	const { fake, pi } = setupPi(rules(VERSION_320, c.paths));
 	await assert.rejects(pi.call({ action: "setup", source: "local", shareProject: true }, { cwd: c.work, answer: true }), /needs ttt ≥3\.21\.0/);
 	assert.equal(pi.confirms.length, 0);
 	await pi.call({ action: "setup", source: "local" }, { cwd: c.work, answer: true });
@@ -72,7 +72,7 @@ test("an existing shared project.toon is kept: no share flag, and shareProject: 
 	const c = clone321();
 	mkdirSync(c.ttt);
 	writeFileSync(c.paths.project, "version: 1\nsource:\n  type: local\nteam: rep\nteams:\n  rep:\n    id: REP\n    name: REP\n");
-	const { fake, pi } = setupPi(rules(INIT_HELP_321, c.paths));
+	const { fake, pi } = setupPi(rules(VERSION_321, c.paths));
 	await assert.rejects(pi.call({ action: "setup", source: "local", shareProject: false }, { cwd: c.work, answer: true }), /already shared.*untrack/s);
 	await pi.call({ action: "setup", source: "local" }, { cwd: c.work, answer: true });
 	assert.ok(!initArgv(fake).some((a) => a.includes("share-project")));
@@ -82,7 +82,7 @@ test("an existing shared project.toon is kept: no share flag, and shareProject: 
 test("an existing personal config in the home folder is overwritten with --force", async () => {
 	const c = clone321();
 	writeFileSync(c.paths.config, "source:\n  type: local\n");
-	const { fake, pi } = setupPi(rules(INIT_HELP_321, c.paths));
+	const { fake, pi } = setupPi(rules(VERSION_321, c.paths));
 	await pi.call({ action: "setup", source: "local" }, { cwd: c.work, answer: true });
 	assert.ok(initArgv(fake).includes("--force"));
 	assert.match(pi.confirms[0]?.message ?? "", /This replaces the existing ttt config/);
@@ -90,7 +90,7 @@ test("an existing personal config in the home folder is overwritten with --force
 
 test("setup asks ttt for the paths in the checkout with the workspace pinned", async () => {
 	const c = clone321();
-	const { fake, pi } = setupPi(rules(INIT_HELP_321, c.paths));
+	const { fake, pi } = setupPi(rules(VERSION_321, c.paths));
 	await pi.call({ action: "setup", source: "local" }, { cwd: c.work, answer: true });
 	const lookups = fake.calls().filter((call) => call.argv[0] === "config");
 	assert.ok(lookups.length >= 1);
@@ -100,7 +100,7 @@ test("setup asks ttt for the paths in the checkout with the workspace pinned", a
 test("after setup, cache and cycle must be ignored by git; project.toon may be tracked", async () => {
 	const c = clone321();
 	writeFileSync(join(c.work, ".gitignore"), "# ttt: .ttt project settings\n!/.ttt/\n/.ttt/*\n!/.ttt/project.toon\n.env\n# end ttt settings\n");
-	const { pi } = setupPi(rules(INIT_HELP_321, c.paths));
+	const { pi } = setupPi(rules(VERSION_321, c.paths));
 	const { text, details } = await pi.call({ action: "setup", source: "local", shareProject: true }, { cwd: c.work, answer: true });
 	assert.match(text, /Ignored by git: \.ttt\/cache\.toon, \.ttt\/cycle\.toon\./);
 	assert.match(text, /Personal settings are outside the checkout/);
@@ -110,7 +110,7 @@ test("after setup, cache and cycle must be ignored by git; project.toon may be t
 
 test("after setup, an unignored cache or cycle file is named", async () => {
 	const c = clone321();
-	const { pi } = setupPi(rules(INIT_HELP_321, c.paths));
+	const { pi } = setupPi(rules(VERSION_321, c.paths));
 	const { text, details } = await pi.call({ action: "setup", source: "local" }, { cwd: c.work, answer: true });
 	assert.match(text, /NOT ignored by git: \.ttt\/cache\.toon, \.ttt\/cycle\.toon/);
 	assert.equal(details.ignored, false);
@@ -118,7 +118,7 @@ test("after setup, an unignored cache or cycle file is named", async () => {
 
 test("the record's workspace and personal folder follow ttt's paths", async () => {
 	const c = clone321();
-	const { fake, pi } = setupPi(rules(INIT_HELP_321, c.paths));
+	const { fake, pi } = setupPi(rules(VERSION_321, c.paths));
 	await pi.call({ action: "setup", source: "local" }, { cwd: c.work, answer: true });
 	const record = readDecision(fake.env, c.work);
 	assert.equal(record?.state, "configured");
@@ -130,14 +130,14 @@ test("the record's workspace and personal folder follow ttt's paths", async () =
 
 test("the local board key is shown as ttt derives it: the folder's first three letters", async () => {
 	const c = clone321();
-	const { pi } = setupPi(rules(INIT_HELP_321, c.paths));
+	const { pi } = setupPi(rules(VERSION_321, c.paths));
 	await pi.call({ action: "setup", source: "local" }, { cwd: c.work, answer: true });
 	assert.match(pi.confirms[0]?.message ?? "", /Board key: WOR \(the first three letters of the folder name, upper-cased\)/);
 });
 
 test("a named board key is shown upper-cased, and an existing board keeps its key", async () => {
 	const c = clone321();
-	const { pi } = setupPi(rules(INIT_HELP_321, c.paths));
+	const { pi } = setupPi(rules(VERSION_321, c.paths));
 	await pi.call({ action: "setup", source: "local", team: "mp" }, { cwd: c.work, answer: true });
 	assert.match(pi.confirms[0]?.message ?? "", /Board key: MP\n/);
 	mkdirSync(join(c.ttt, "local"), { recursive: true });

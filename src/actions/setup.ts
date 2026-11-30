@@ -20,7 +20,7 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { readDecision, today, writeDecision } from "../decisions.ts";
 import { candidates, type ExistingLabel, type LabelRole, normalizeColor, propose, readForgeLabels, ROLE_TITLES, sameLabel } from "../labels.ts";
 import type { SetupLabelParam, TeamWorkParams } from "../params.ts";
-import { legacyPaths, PATHS_TTT, parsePaths, type TttPaths } from "../paths.ts";
+import { atLeast, legacyPaths, PATHS_TTT, parsePaths, parseVersion, type TttPaths } from "../paths.ts";
 import { DEFAULT_HOST, describeShared, readSharedProject, type SharedProject } from "../shared-project.ts";
 import { type Project, workspaceDir } from "../project.ts";
 import { outputOf, TeamWorkRefusal, type Ttt, UPGRADE } from "../ttt.ts";
@@ -266,7 +266,7 @@ function planPersonal(params: TeamWorkParams, shared: SharedProject, file: strin
 	}
 }
 
-async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, initHelp: string, vars: NodeJS.ProcessEnv): Promise<Plan | ActionResult> {
+async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, version: string | undefined, vars: NodeJS.ProcessEnv): Promise<Plan | ActionResult> {
 	const source = params.source as "github" | "gitlab";
 	const { target, host } = forgeTarget(params, project);
 	const roles = FORGE_ROLES[source];
@@ -296,15 +296,14 @@ async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, ini
 			`setup: ${missing.map((l) => JSON.stringify(l.name)).join(", ")} ${missing.length === 1 ? "is" : "are"} not a label of ${target}. Bind an existing label, or pass createLabels: true to create ${missing.length === 1 ? "it" : "them"}. Nothing ran.`,
 		);
 	}
-	if (params.createLabels && !initHelp.includes("--create-labels")) throw needs320("Creating labels at setup (ttt init --create-labels)");
+	if (params.createLabels && !atLeast(version, LABELS_TTT)) throw needs320("Creating labels at setup (ttt init --create-labels)");
 	const styleAfter = labels.filter((l) => l.mode !== "bind" && (l.color || l.description));
 	if (styleAfter.length > 0) {
 		if (!params.createLabels) throw new TeamWorkRefusal("setup: a label color or description is for a new label: pass createLabels: true.");
-		const labelHelp = await ttt.run(["label", "--help"]);
-		if (!/\bbind\b/.test(labelHelp.stdout + labelHelp.stderr)) throw needs320("Setting a new label's color or description (ttt label edit)");
+		if (!atLeast(version, LABELS_TTT)) throw needs320("Setting a new label's color or description (ttt label edit)");
 	}
 
-	const json = initHelp.includes("--json");
+	const json = atLeast(version, LABELS_TTT);
 	const argv = [
 		"init",
 		"--source",
@@ -364,14 +363,14 @@ function parseResolved(stdout: string): TrelloResolved | undefined {
  * name that matches nothing is refused instead of falling back to the first.
  * init then selects the confirmed ids with `--team-id=`/`--user-id=`.
  */
-async function planTrello(params: TeamWorkParams, vars: NodeJS.ProcessEnv, ttt: Ttt, initHelp: string): Promise<Plan> {
+async function planTrello(params: TeamWorkParams, vars: NodeJS.ProcessEnv, ttt: Ttt, version: string | undefined): Promise<Plan> {
 	if (params.labels || params.createLabels) throw new TeamWorkRefusal("setup: labels and createLabels are for GitHub and GitLab, not trello.");
 	if (params.auth || params.tokenEnv) throw new TeamWorkRefusal("setup: auth and tokenEnv are for GitHub and GitLab, not trello.");
 	if (!params.team?.trim() || !params.user?.trim()) {
 		throw new TeamWorkRefusal("setup of Trello needs team (the board) and user (the member), as the user named them: ttt would otherwise pick the first. Nothing ran.");
 	}
 	requireTrelloKeys(vars);
-	if (!["--resolve", "--team-id", "--user-id"].every((flag) => initHelp.includes(flag))) {
+	if (!atLeast(version, LABELS_TTT)) {
 		throw needs320("Setting up Trello (ttt init --resolve, --team-id, and --user-id, which check the board and member and select them by id)");
 	}
 	// The `=` form, so a value can never be read as another flag.
@@ -447,7 +446,8 @@ function inside(checkout: string, dir: string): string | undefined {
 }
 
 /** Where ttt keeps this workspace's files; the legacy layout when this ttt cannot say. */
-async function filePaths(ttt: Ttt, workspace: string): Promise<TttPaths> {
+async function filePaths(ttt: Ttt, workspace: string, version: string | undefined): Promise<TttPaths> {
+	if (!atLeast(version, PATHS_TTT)) return legacyPaths(workspace);
 	const result = await ttt.run(["config", "paths", "--json"]);
 	return (result.code === 0 ? parsePaths(result.stdout) : undefined) ?? legacyPaths(workspace);
 }
@@ -455,8 +455,8 @@ async function filePaths(ttt: Ttt, workspace: string): Promise<TttPaths> {
 type Share = "yes" | "no" | "kept" | "unsupported";
 
 /** The share-project choice for the run: its flag, and the confirmation's line. */
-function shareChoice(params: TeamWorkParams, initHelp: string, paths: TttPaths): { share: Share; flag?: string; line?: string } {
-	if (!initHelp.includes("--share-project")) {
+function shareChoice(params: TeamWorkParams, version: string | undefined, paths: TttPaths): { share: Share; flag?: string; line?: string } {
+	if (!atLeast(version, PATHS_TTT)) {
 		if (params.shareProject === true) {
 			throw new TeamWorkRefusal(`setup: sharing project settings (ttt init --share-project) needs ttt ≥${PATHS_TTT}; nothing ran. Upgrade: ${UPGRADE.replace(/@\^[\d.]+/, `@^${PATHS_TTT}`)}.`);
 		}
@@ -521,12 +521,14 @@ export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<Ac
 	const pinned: NodeJS.ProcessEnv = { ...deps.env, TOON_DIR: workspace.dir };
 	delete pinned.LINEAR_TOON_DIR;
 	const ttt = deps.ttt(project.checkout, pinned);
-	const help = await ttt.run(["init", "--help"]);
-	const initHelp = help.stdout + help.stderr;
+	// Features come from the version: `ttt --version` is offline on every release, while `init --help`
+	// loads .env and prepares Linear OAuth before printing help. Nothing else runs before the confirmation
+	// but `config paths` (3.21+, offline), the forge's label list, and Trello's read-only resolve.
+	const version = parseVersion((await ttt.run(["--version"])).stdout);
 	// A team's shared project.toon (always in the workspace itself) fixes source, target, and labels: only the personal parts are asked.
 	const sharedFile = join(workspace.dir, "project.toon");
 	const personalOnly = existsSync(sharedFile);
-	if (personalOnly && !initHelp.includes("--share-project")) {
+	if (personalOnly && !atLeast(version, PATHS_TTT)) {
 		throw new TeamWorkRefusal(
 			`setup: this project shares its ttt settings in ${sharedFile}, which needs ttt ≥${PATHS_TTT}. Upgrade with \`${UPGRADE.replace(/@\^[\d.]+/, `@^${PATHS_TTT}`)}\`; nothing ran.`,
 		);
@@ -535,15 +537,15 @@ export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<Ac
 	const planned = personalOnly
 		? planPersonal(params, readSharedProject(sharedFile), inside(project.checkout, sharedFile) ?? sharedFile, deps.env)
 		: params.source === "github" || params.source === "gitlab"
-			? await planForge(params, project, ttt, initHelp, deps.env)
+			? await planForge(params, project, ttt, version, deps.env)
 			: params.source === "trello"
-				? await planTrello(params, deps.env, ttt, initHelp)
+				? await planTrello(params, deps.env, ttt, version)
 				: planOther(params, deps.env, workspace.dir);
 	if (!("argv" in planned)) return planned;
 	const plan = planned;
 
-	const paths = await filePaths(ttt, workspace.dir);
-	const share = shareChoice(params, initHelp, paths);
+	const paths = await filePaths(ttt, workspace.dir, version);
+	const share = shareChoice(params, version, paths);
 	if (share.flag) plan.argv.push(share.flag);
 	const personal = dirname(paths.config) !== workspace.dir ? dirname(paths.config) : undefined;
 	// ttt init refuses to overwrite your config or local settings without --force, wherever they live.
@@ -592,7 +594,7 @@ export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<Ac
 		styled.push(label.name);
 	}
 	// After init, ask again: init may have moved legacy files to the personal folder.
-	const after = await filePaths(ttt, workspace.dir);
+	const after = await filePaths(ttt, workspace.dir, version);
 	const ignore = await gitignored(ttt, project, after, share.share);
 	const home = dirname(after.config) !== dirname(after.cycle) ? dirname(after.config) : undefined;
 	writeDecision(deps.env, project.key, {

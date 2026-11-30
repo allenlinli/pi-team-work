@@ -8,7 +8,7 @@
 
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import type { Runner } from "./ttt.ts";
+import { compareVersions, type Runner } from "./ttt.ts";
 
 export const PATHS_TTT = "3.21.0";
 const LOOKUP_TIMEOUT_MS = 3_000;
@@ -47,12 +47,33 @@ export function parsePaths(stdout: string): TttPaths | undefined {
 	return paths;
 }
 
-/** Asks ttt where the files are; undefined when this ttt has no `config paths` or the answer is unusable. */
+/** The version in `ttt --version` output (`team-toon-tack v3.21.0`). */
+export function parseVersion(text: string): string | undefined {
+	return text.match(/\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/)?.[1];
+}
+
+/** Whether `version` (undefined when unknown) is at least `min`. */
+export function atLeast(version: string | undefined, min: string): boolean {
+	return version !== undefined && compareVersions(version, min) >= 0;
+}
+
+/**
+ * Asks ttt where the files are; undefined when this ttt has no `config paths`
+ * or the answer is unusable. Support is read from `ttt --version` first: on
+ * every release that exits before any lease, `.env`, or Linear OAuth, while
+ * before 3.21 `config paths` would take a write lease and prepare credentials
+ * on its way to "Unknown subcommand".
+ */
 export async function lookupPaths(runner: Runner, env: NodeJS.ProcessEnv, cwd: string, signal?: AbortSignal): Promise<TttPaths | undefined> {
 	const bin = env.TTT_BIN?.trim() || "ttt";
-	const timeout = AbortSignal.timeout(LOOKUP_TIMEOUT_MS);
+	const options = () => {
+		const timeout = AbortSignal.timeout(LOOKUP_TIMEOUT_MS);
+		return { cwd, env: { ...env, NO_COLOR: "1" }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
+	};
 	try {
-		const result = await runner(bin, ["config", "paths", "--json"], { cwd, env: { ...env, NO_COLOR: "1" }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+		const probe = await runner(bin, ["--version"], options());
+		if (probe.code !== 0 || !atLeast(parseVersion(probe.stdout), PATHS_TTT)) return undefined;
+		const result = await runner(bin, ["config", "paths", "--json"], options());
 		return result.code === 0 ? parsePaths(result.stdout) : undefined;
 	} catch {
 		return undefined;
