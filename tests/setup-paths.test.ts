@@ -125,3 +125,23 @@ test("the record's workspace and personal folder follow ttt's paths", async () =
 	assert.equal(record?.state === "configured" ? record.workspace : undefined, c.ttt);
 	assert.equal(record?.state === "configured" ? record.personal : undefined, c.personal);
 });
+
+// ---- the local board key, as ttt makes it
+
+test("the local board key is shown as ttt derives it: the folder's first three letters", async () => {
+	const c = clone321();
+	const { pi } = setupPi(rules(INIT_HELP_321, c.paths));
+	await pi.call({ action: "setup", source: "local" }, { cwd: c.work, answer: true });
+	assert.match(pi.confirms[0]?.message ?? "", /Board key: WOR \(the first three letters of the folder name, upper-cased\)/);
+});
+
+test("a named board key is shown upper-cased, and an existing board keeps its key", async () => {
+	const c = clone321();
+	const { pi } = setupPi(rules(INIT_HELP_321, c.paths));
+	await pi.call({ action: "setup", source: "local", team: "mp" }, { cwd: c.work, answer: true });
+	assert.match(pi.confirms[0]?.message ?? "", /Board key: MP\n/);
+	mkdirSync(join(c.ttt, "local"), { recursive: true });
+	writeFileSync(join(c.ttt, "local", "board.toon"), "team:\n  key: OLD\n");
+	await pi.call({ action: "setup", source: "local" }, { cwd: c.work, answer: true });
+	assert.match(pi.confirms[1]?.message ?? "", /Board key: the existing board's key \(its tickets keep their numbers\)/);
+});

@@ -16,7 +16,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { readDecision, today, writeDecision } from "../decisions.ts";
 import { candidates, type ExistingLabel, type LabelRole, normalizeColor, propose, readForgeLabels, ROLE_TITLES, sameLabel } from "../labels.ts";
 import type { SetupLabelParam, TeamWorkParams } from "../params.ts";
@@ -397,7 +397,15 @@ async function planTrello(params: TeamWorkParams, vars: NodeJS.ProcessEnv, ttt: 
 	};
 }
 
-function planOther(params: TeamWorkParams, env: NodeJS.ProcessEnv): Plan {
+/** The local board's key as ttt's local-init.ts makes it: the one named, an existing board's, or the folder's first three letters. */
+function boardKeyLine(team: string | undefined, workspace: string): string {
+	if (team?.trim()) return `Board key: ${team.trim().toUpperCase()}`;
+	if (existsSync(join(workspace, "local", "board.toon"))) return "Board key: the existing board's key (its tickets keep their numbers)";
+	const letters = basename(dirname(workspace)).replace(/[^a-zA-Z]/g, "");
+	return `Board key: ${letters ? letters.slice(0, 3).toUpperCase() : "TTT"} (the first three letters of the folder name, upper-cased)`;
+}
+
+function planOther(params: TeamWorkParams, env: NodeJS.ProcessEnv, workspace: string): Plan {
 	const source = params.source as "local" | "linear";
 	if (params.labels || params.createLabels) throw new TeamWorkRefusal(`setup: labels and createLabels are for GitHub and GitLab, not ${source}.`);
 	if (params.auth || params.tokenEnv) throw new TeamWorkRefusal(`setup: auth and tokenEnv are for GitHub and GitLab, not ${source}.`);
@@ -407,7 +415,7 @@ function planOther(params: TeamWorkParams, env: NodeJS.ProcessEnv): Plan {
 	const argv = ["init", "--source", source, "-y", ...(params.team ? ["--team", params.team] : []), ...(params.user ? ["--user", params.user] : [])];
 	const summary = [
 		`Source: ${source === "local" ? "local board (.ttt/local, no account)" : source}`,
-		`${source === "local" ? "Board key" : "Team"}: ${params.team ?? (source === "local" ? "the folder name upper-cased" : "ttt's default")}`,
+		source === "local" ? boardKeyLine(params.team, workspace) : `Team: ${params.team ?? "ttt's default"}`,
 		`User: ${params.user ?? (source === "local" ? "your OS user name" : "ttt's default")}`,
 		...(source === "local" ? [] : ["Auth: LINEAR_API_KEY from the environment"]),
 	];
@@ -530,7 +538,7 @@ export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<Ac
 			? await planForge(params, project, ttt, initHelp, deps.env)
 			: params.source === "trello"
 				? await planTrello(params, deps.env, ttt, initHelp)
-				: planOther(params, deps.env);
+				: planOther(params, deps.env, workspace.dir);
 	if (!("argv" in planned)) return planned;
 	const plan = planned;
 
