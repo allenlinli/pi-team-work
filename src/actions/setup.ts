@@ -38,6 +38,9 @@ const KNOWN_TOKEN_VARS: Record<"github" | "gitlab", string[]> = {
 	gitlab: ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"],
 };
 
+/** The variable ttt reads a forge token from when init names none. */
+const DEFAULT_TOKEN_ENV: Record<"github" | "gitlab", string> = { github: "GH_TOKEN", gitlab: "GITLAB_TOKEN" };
+
 /**
  * Names (never values) of token variables set in the environment: the provider's known ones first, then other *TOKEN* or *_PAT names.
  * A name equal to any credential's value is left out, so no list or preview can carry a secret.
@@ -73,16 +76,16 @@ function isCredentialValue(value: string, vars: NodeJS.ProcessEnv): boolean {
 function checkTokenEnv(tokenEnv: string, vars: NodeJS.ProcessEnv, source: "github" | "gitlab"): void {
 	if (isCredentialValue(tokenEnv, vars)) {
 		// A fixed message: no list of names, since any name could be the value just pasted.
-		throw new TeamWorkRefusal("setup: the tokenEnv given is the value of a credential variable, not a variable's name; it is not shown. Nothing ran.");
+		throw new TeamWorkRefusal("setup: the token variable name (tokenEnv, or its default) is the value of a credential variable, not a variable's name; it is not shown. Nothing ran.");
 	}
 	const choices = choicesLine(tokenEnvChoices(vars, source));
 	if (!isTokenEnvName(tokenEnv)) {
 		throw new TeamWorkRefusal(
-			`setup: tokenEnv must name an environment variable (UPPER_CASE, like ${KNOWN_TOKEN_VARS[source][0]}), never hold a token; the value given is not shown. ${choices} Nothing ran.`,
+			`setup: tokenEnv must name an environment variable (UPPER_CASE letters, digits, and underscores), never hold a token; the value given is not shown. ${choices} Nothing ran.`,
 		);
 	}
 	if (!vars[tokenEnv]?.trim()) {
-		throw new TeamWorkRefusal(`setup: tokenEnv must be one of the variables set in pi's environment; the name given is not set, and is not shown. ${choices} Nothing ran.`);
+		throw new TeamWorkRefusal(`setup: the token variable (tokenEnv, or its default) must be one of the variables set in pi's environment; it is not set, and is not shown. ${choices} Nothing ran.`);
 	}
 }
 
@@ -173,8 +176,10 @@ async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, ini
 	const { target, host } = forgeTarget(params, project);
 	const roles = FORGE_ROLES[source];
 	const auth = params.auth ?? "cli";
-	if (params.tokenEnv !== undefined) checkTokenEnv(params.tokenEnv, vars, source);
-	if (params.tokenEnv && auth !== "token") throw new TeamWorkRefusal("setup: tokenEnv goes with auth: token.");
+	if (params.tokenEnv !== undefined && auth !== "token") throw new TeamWorkRefusal("setup: tokenEnv goes with auth: token; nothing ran.");
+	// The effective name, explicit or ttt's default, is checked before any label read, preview, or run.
+	const tokenEnv = auth === "token" ? (params.tokenEnv ?? DEFAULT_TOKEN_ENV[source]) : undefined;
+	if (tokenEnv !== undefined) checkTokenEnv(tokenEnv, vars, source);
 	const chosen = params.labels ?? {};
 	const existing = await readForgeLabels(ttt, source, host, target);
 	if (!chosen.inProgress?.name?.trim() || !chosen.inReview?.name?.trim()) return labelsChoiceResult(params, target, existing, roles, tokenEnvChoices(vars, source));
@@ -222,13 +227,13 @@ async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, ini
 		...labels.flatMap((l) => [LABEL_FLAGS[l.role], l.name]),
 		"--auth",
 		auth,
-		...(params.tokenEnv ? ["--token-env", params.tokenEnv] : []),
+		...(tokenEnv ? ["--token-env", tokenEnv] : []),
 		...(params.createLabels ? ["--create-labels"] : []),
 		...(json ? ["--json"] : []),
 	];
 	const describe = (l: PlannedLabel) =>
 		l.mode === "bind" ? `${l.name} (bind existing)` : `${l.name} (${l.mode === "create" ? "create" : "create if missing"}${l.color ? `, color ${l.color}` : ""})`;
-	const tokenNote = auth === "token" ? `token from $${params.tokenEnv ?? (source === "github" ? "GH_TOKEN" : "GITLAB_TOKEN")}, read by ttt at each request` : "cli (the logged-in " + (source === "github" ? "gh" : "glab") + ")";
+	const tokenNote = tokenEnv ? `token from $${tokenEnv}, read by ttt at each request` : "cli (the logged-in " + (source === "github" ? "gh" : "glab") + ")";
 	const summary = [
 		`Source: ${source}`,
 		`${source === "github" ? "Repo" : "Project"}: ${target}${host ? ` on ${host}` : ""}`,

@@ -505,7 +505,7 @@ test("setup refuses a well-formed tokenEnv that no variable in pi's environment 
 	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }], { GH_TOKEN: "ghp_value" });
 	const repo = githubClone();
 	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: "ABC123DEF456XYZ" }, { cwd: repo.work }), (error: Error) => {
-		assert.match(error.message, /tokenEnv must be one of the variables set in pi's environment/);
+		assert.match(error.message, /must be one of the variables set in pi's environment/);
 		assert.match(error.message, /GH_TOKEN/);
 		assert.ok(!error.message.includes("ABC123DEF456XYZ"));
 		return true;
@@ -585,7 +585,7 @@ test("the credential-value refusal is a fixed message with no list of names", as
 	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }], { CI_DEPLOY_TOKEN: CRED_VALUE, [CRED_VALUE]: "set", GH_TOKEN: "ghp_x" });
 	const repo = githubClone();
 	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: CRED_VALUE }, { cwd: repo.work }), (error: Error) => {
-		assert.equal(error.message, "setup: the tokenEnv given is the value of a credential variable, not a variable's name; it is not shown. Nothing ran.");
+		assert.equal(error.message, "setup: the token variable name (tokenEnv, or its default) is the value of a credential variable, not a variable's name; it is not shown. Nothing ran.");
 		return true;
 	});
 });
@@ -609,6 +609,50 @@ test("other tokenEnv refusals leave such a name out of their list too", async ()
 	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: "NOT_SET_TOKEN" }, { cwd: repo.work }), (error: Error) => {
 		assert.match(error.message, /GH_TOKEN/);
 		assert.ok(!error.message.includes(CRED_VALUE));
+		return true;
+	});
+});
+
+// ---- F004 (round 5): the default token name is checked like an explicit one
+
+test("token auth without tokenEnv checks the default name, and refuses when it equals a credential's value", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }], { DEPLOY_SECRET: "GH_TOKEN", GH_TOKEN: "ghp_x" });
+	const repo = githubClone();
+	await assert.rejects(
+		pi.call({ action: "setup", source: "github", auth: "token", labels: { inProgress: { name: "status: doing" }, inReview: { name: "type: feature" } } }, { cwd: repo.work, answer: true }),
+		(error: Error) => {
+			assert.equal(error.message, "setup: the token variable name (tokenEnv, or its default) is the value of a credential variable, not a variable's name; it is not shown. Nothing ran.");
+			return true;
+		},
+	);
+	assert.equal(pi.confirms.length, 0);
+	assert.deepEqual(fake.work().filter((argv) => argv[0] === "gh" || (argv[0] === "init" && !argv.includes("--help"))), []);
+});
+
+test("token auth without tokenEnv refuses when the default variable is not set", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }], { WORK_GH_TOKEN: "ghp_x" });
+	const repo = githubClone();
+	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token" }, { cwd: repo.work }), /not set.*WORK_GH_TOKEN/s);
+	assert.deepEqual(fake.work().filter((argv) => argv[0] === "gh"), []);
+});
+
+test("token auth without tokenEnv runs with the checked default name, passed explicitly", async () => {
+	const { fake, pi } = setupPi(
+		[{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }, { match: ["init"], stdout: "{}" }],
+		{ GH_TOKEN: "ghp_x" },
+	);
+	const repo = githubClone();
+	await pi.call({ action: "setup", source: "github", auth: "token", labels: { inProgress: { name: "status: doing" }, inReview: { name: "type: feature" } } }, { cwd: repo.work, answer: true });
+	const argv = initCalls(fake.work())[0] ?? [];
+	assert.deepEqual(argv.slice(argv.indexOf("--auth")), ["--auth", "token", "--token-env", "GH_TOKEN", "--json"]);
+	assert.match(pi.confirms[0]?.message ?? "", /Auth: token from \$GH_TOKEN/);
+});
+
+test("a tokenEnv refusal names no example variable that could equal a credential's value", async () => {
+	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }], { DEPLOY_SECRET: "GH_TOKEN", GH_TOKEN: "ghp_x" });
+	const repo = githubClone();
+	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: "bad-name" }, { cwd: repo.work }), (error: Error) => {
+		assert.ok(!error.message.includes("GH_TOKEN"), error.message);
 		return true;
 	});
 });
