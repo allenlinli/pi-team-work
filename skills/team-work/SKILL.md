@@ -24,6 +24,8 @@ The usual order: `pickup` (when there is a handoff), `start`, work, then `handof
 
 The prompt carries one `ttt:` status line. `ttt: undecided` means nobody chose yet; the setup instruction then tells you to ask the user once.
 
+A clone whose team already shared `.ttt/project.toon` shows `you: not set up` and gets a personal-setup instruction instead: ask once only whether to set up the user's personal config, not the steps below. On yes call `team_work action=setup` without source or labels (confirm user and auth; Trello needs `user`, the member); on no, `action=decline`.
+
 1. Ask with your question tool, once: an external tracker (GitHub or GitLab issues of this repo, Linear, Trello), a local ttt board (recommend it as the minimum, even solo), or no. If they dismiss the question, do not ask again this session.
 2. **No**: `team_work action=decline`. No session asks again; `action=forget` clears it.
 3. **Local board**: `team_work action=setup source=local` (optionally `team` for the ticket key, `user`).
