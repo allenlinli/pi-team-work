@@ -669,7 +669,7 @@ export async function setup(raw: TeamWorkParams, deps: SetupDeps): Promise<Actio
 }
 
 function labelEditArgv(label: PlannedLabel): string[] {
-	return ["label", "edit", label.name, ...(label.color ? ["--color", label.color] : []), ...(label.description ? ["--description", label.description] : [])];
+	return ["label", "edit", label.name, ...(label.color ? [flag("--color", label.color)] : []), ...(label.description ? [flag("--description", label.description)] : [])];
 }
 
 export async function decline(deps: Pick<SetupDeps, "env" | "cwd" | "project">): Promise<ActionResult> {

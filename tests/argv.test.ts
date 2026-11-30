@@ -111,3 +111,38 @@ test("Trello resolve trims the board and member before checking them", async () 
 	await assert.rejects(pi.call({ action: "setup", source: "trello", team: "  Board ", user: " bob " }, { cwd: repo.work, answer: true }), /no board/);
 	assert.deepEqual(inits(fake), [["init", "--source", "trello", "--team=Board", "--user=bob", "--resolve", "--json"]]);
 });
+
+// ---- label styling: color, description, and a new name go as one --flag=value each
+
+test("setup styles a created label with --color= and --description= in single arguments", async () => {
+	const repo = github();
+	const fake = fakeTtt([
+		{ match: ["--version"], stdout: "team-toon-tack v3.20.0\n" },
+		{ match: ["gh", "label", "list"], stdout: GH_LABELS },
+		{ match: ["label", "edit"], stdout: "edited" },
+		{ match: ["init"], stdout: JSON.stringify({ labels: { in_progress: { name: "status: new", action: "created" }, in_review: { name: "type: feature", action: "bound" } } }) },
+	]);
+	const pi = loadPi(fake.env, createTeamWork({ env: fake.env, runner: routingRunner }));
+	await pi.call(
+		{ action: "setup", source: "github", createLabels: true, labels: { inProgress: { name: "status: new", color: "fbca04", description: "--help: someone is on it" }, inReview: { name: "type: feature" } } },
+		{ cwd: repo.work, answer: true },
+	);
+	assert.deepEqual(
+		fake.work().filter((argv) => argv[0] === "label"),
+		[["label", "edit", "status: new", "--color=fbca04", "--description=--help: someone is on it"]],
+	);
+});
+
+test("the labels action passes --name=, --color=, and --description= as single arguments", async () => {
+	const fake = fakeTtt([{ match: ["label", "--help"], stdout: "bind" }, { match: ["label"], stdout: "done\n" }]);
+	const pi = loadPi(fake.env);
+	await pi.call({ action: "labels", op: "create", name: "status: x", color: "1D76DB", description: "-y means yes" }, { answer: true });
+	await pi.call({ action: "labels", op: "edit", name: "status: x", newName: "status: y", description: "--dir=/tmp" }, { answer: true });
+	assert.deepEqual(
+		fake.work().filter((argv) => argv[0] === "label" && argv[1] !== "--help"),
+		[
+			["label", "create", "status: x", "--color=1d76db", "--description=-y means yes"],
+			["label", "edit", "status: x", "--name=status: y", "--description=--dir=/tmp"],
+		],
+	);
+});

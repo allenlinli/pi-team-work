@@ -215,7 +215,7 @@ test("setup creates new labels with --create-labels, then sets the colors it pro
 	]);
 	assert.deepEqual(
 		fake.work().filter((argv) => argv[0] === "label" && argv[1] === "edit"),
-		[["label", "edit", "status: in progress", "--color", "fbca04", "--description", "Someone is on it"]],
+		[["label", "edit", "status: in progress", "--color=fbca04", "--description=Someone is on it"]],
 	);
 	const message = pi.confirms[0]?.message ?? "";
 	assert.match(message, /In Progress label: status: in progress \(create, color fbca04\)/);

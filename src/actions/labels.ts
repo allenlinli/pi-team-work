@@ -24,14 +24,15 @@ function plain(name: string, value: string): string {
 /** The `ttt label` argv for a write; refuses missing or malformed arguments before anything runs. */
 export function labelWriteArgv(params: TeamWorkParams): string[] {
 	const op = params.op;
-	const style = [...(params.color !== undefined ? ["--color", normalizeColor(params.color)] : []), ...(nonEmpty(params.description) ? ["--description", params.description] : [])];
+	// One `--flag=value` argument each, so a description such as "-y" or "--help" stays a value.
+	const style = [...(params.color !== undefined ? [`--color=${normalizeColor(params.color)}`] : []), ...(nonEmpty(params.description) ? [`--description=${params.description}`] : [])];
 	switch (op) {
 		case "create":
 			if (!nonEmpty(params.name)) throw new TeamWorkRefusal("labels create needs name.");
 			return ["label", "create", plain("name", params.name.trim()), ...style];
 		case "edit": {
 			if (!nonEmpty(params.name)) throw new TeamWorkRefusal("labels edit needs name.");
-			const rename = nonEmpty(params.newName) ? ["--name", plain("newName", params.newName.trim())] : [];
+			const rename = nonEmpty(params.newName) ? [`--name=${plain("newName", params.newName.trim())}`] : [];
 			if (rename.length === 0 && style.length === 0) throw new TeamWorkRefusal("labels edit needs newName, color, or description.");
 			return ["label", "edit", plain("name", params.name.trim()), ...rename, ...style];
 		}

@@ -31,8 +31,8 @@ test("labels create, edit, and bind build ttt label argv and run only after conf
 	await pi.call({ action: "labels", op: "edit", name: "status: in review", newName: "status: review", color: "#0e8a16" }, { answer: true });
 	await pi.call({ action: "labels", op: "bind", role: "in-review", name: "status: review" }, { answer: true });
 	assert.deepEqual(labelCalls(fake.work()), [
-		["label", "create", "status: in review", "--color", "1d76db", "--description", "Waiting for review"],
-		["label", "edit", "status: in review", "--name", "status: review", "--color", "0e8a16"],
+		["label", "create", "status: in review", "--color=1d76db", "--description=Waiting for review"],
+		["label", "edit", "status: in review", "--name=status: review", "--color=0e8a16"],
 		["label", "bind", "in-review", "status: review"],
 	]);
 	assert.equal(pi.confirms.length, 3);
