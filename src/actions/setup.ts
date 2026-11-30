@@ -16,7 +16,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { readDecision, today, writeDecision } from "../decisions.ts";
 import { candidates, type ExistingLabel, type LabelRole, normalizeColor, propose, readForgeLabels, ROLE_TITLES, sameLabel } from "../labels.ts";
 import type { SetupLabelParam, TeamWorkParams } from "../params.ts";
@@ -470,7 +470,8 @@ function parseInitJson(stdout: string): InitJson | undefined {
 /** The workspace's place relative to the checkout, or undefined when it lies outside. */
 function inside(checkout: string, dir: string): string | undefined {
 	const rel = relative(checkout, dir);
-	return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : undefined;
+	// Whole segments: `..cfg/ws` is a folder inside; only `..` itself or `../…` leaves.
+	return rel && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) ? rel : undefined;
 }
 
 /** Where ttt keeps this workspace's files; the legacy layout when this ttt cannot say. */
@@ -510,7 +511,9 @@ function shareChoice(params: TeamWorkParams, version: string | undefined, paths:
  */
 async function gitignored(ttt: Ttt, project: Project, paths: TttPaths, share: Share): Promise<{ text: string; ok: boolean }> {
 	if (!project.git) return { text: "Not a git repository: there is no .gitignore to check.", ok: false };
-	const personal = (["config", "local", "env", "cache", "cycle"] as const).map((name) => paths[name]);
+	// project.toon may be committed only when the project is shared; otherwise it is private like the rest.
+	const shared = share === "yes" || share === "kept";
+	const personal = ([...(shared ? [] : (["project"] as const)), "config", "local", "env", "cache", "cycle"] as const).map((name) => paths[name]);
 	const checked = personal.map((path) => inside(project.checkout, path)).filter((rel): rel is string => rel !== undefined);
 	const outside = dirname(paths.config) !== dirname(paths.cycle) && !inside(project.checkout, paths.config);
 	const lines: string[] = [];

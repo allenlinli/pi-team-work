@@ -112,7 +112,7 @@ test("after setup, an unignored cache or cycle file is named", async () => {
 	const c = clone321();
 	const { pi } = setupPi(rules(VERSION_321, c.paths));
 	const { text, details } = await pi.call({ action: "setup", source: "local" }, { cwd: c.work, answer: true });
-	assert.match(text, /NOT ignored by git: \.ttt\/cache\.toon, \.ttt\/cycle\.toon/);
+	assert.match(text, /NOT ignored by git: \.ttt\/project\.toon, \.ttt\/cache\.toon, \.ttt\/cycle\.toon/);
 	assert.equal(details.ignored, false);
 });
 
@@ -144,4 +144,25 @@ test("a named board key is shown upper-cased, and an existing board keeps its ke
 	writeFileSync(join(c.ttt, "local", "board.toon"), "team:\n  key: OLD\n");
 	await pi.call({ action: "setup", source: "local" }, { cwd: c.work, answer: true });
 	assert.match(pi.confirms[1]?.message ?? "", /Board key: the existing board's key \(its tickets keep their numbers\)/);
+});
+
+// ---- F011: project.toon is skipped only when shared; inside() compares whole path segments
+
+test("when the project is not shared, an unignored project.toon is named", async () => {
+	const c = clone321();
+	writeFileSync(join(c.work, ".gitignore"), "/.ttt/*\n!/.ttt/project.toon\n");
+	const { pi } = setupPi(rules(VERSION_321, c.paths));
+	const { text, details } = await pi.call({ action: "setup", source: "local" }, { cwd: c.work, answer: true });
+	assert.match(text, /NOT ignored by git: \.ttt\/project\.toon/);
+	assert.equal(details.ignored, false);
+});
+
+test("a workspace in a folder whose name starts with '..' is inside the checkout", async () => {
+	const c = clone321();
+	const ws = join(c.work, "..cfg", "ws");
+	const { fake, pi } = setupPi(rules(VERSION_320, c.paths), { TOON_DIR: ws });
+	const { text } = await pi.call({ action: "setup", source: "local" }, { cwd: c.work, answer: true });
+	assert.ok(!(pi.confirms[0]?.message ?? "").includes("outside the checkout"), pi.confirms[0]?.message);
+	assert.match(text, /NOT ignored by git: \.\.cfg\/ws\/project\.toon, \.\.cfg\/ws\/config\.toon/);
+	assert.ok(fake.calls().length > 0);
 });

@@ -85,7 +85,7 @@ test("setup of a local board runs `ttt init --source local -y` after confirmatio
 	assert.match(pi.confirms[0]?.message ?? "", /Source: local board/);
 	assert.match(pi.confirms[0]?.message ?? "", /ttt init --source local -y/);
 	assert.match(text, /Initialization complete/);
-	assert.match(text, /Ignored by git: \.ttt\/config\.toon, \.ttt\/local\.toon, \.ttt\/\.env, \.ttt\/cache\.toon, \.ttt\/cycle\.toon\./);
+	assert.match(text, /Ignored by git: \.ttt\/project\.toon, \.ttt\/config\.toon, \.ttt\/local\.toon, \.ttt\/\.env, \.ttt\/cache\.toon, \.ttt\/cycle\.toon\./);
 	const record = readDecision(fake.env, repo.work);
 	assert.equal(record?.state, "configured");
 	assert.equal(record?.state === "configured" ? record.source : "", "local");
@@ -118,7 +118,7 @@ test("setup warns when .ttt/ is not ignored by git", async () => {
 	const { pi } = setupPi([V319, { match: ["init"], stdout: "ok" }]);
 	const repo = gitRepo();
 	const { text } = await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
-	assert.match(text, /NOT ignored by git: \.ttt\/config\.toon/);
+	assert.match(text, /NOT ignored by git: \.ttt\/project\.toon, \.ttt\/config\.toon/);
 });
 
 // ---- setup: forges and labels
