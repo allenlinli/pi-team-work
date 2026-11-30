@@ -382,3 +382,41 @@ test("the status line reads the TOON_DIR workspace", async () => {
 	const repo = gitRepo();
 	assert.match((await loadPi(fake.env).beforeAgentStart({ cwd: repo.work })).sections[SECTION] ?? "", /^ttt: local board MP/);
 });
+
+// ---- F004: tokenEnv is checked at least as strictly as ttt's forge/auth.ts, and never echoed
+
+for (const bad of ["GHP_ABCDEF1234567890", "GITHUB_PAT_11ABCDEF", "GLPAT-XYZ123", "GHO_TOKEN_LIKE", "ghs_lowercase", "MY TOKEN", `A${"B".repeat(80)}`]) {
+	test(`setup refuses tokenEnv ${JSON.stringify(bad.slice(0, 12))}… without echoing it, before reading labels or previewing`, async () => {
+		const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }]);
+		const repo = githubClone();
+		await assert.rejects(
+			pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: bad, labels: { inProgress: { name: "status: doing" }, inReview: { name: "type: feature" } } }, { cwd: repo.work, answer: true }),
+			(error: Error) => {
+				assert.match(error.message, /tokenEnv must name an environment variable/);
+				assert.ok(!error.message.includes(bad), "the input is not echoed");
+				return true;
+			},
+		);
+		assert.deepEqual(fake.work().filter((argv) => argv[0] !== "init" || !argv.includes("--help")), []);
+		assert.equal(pi.confirms.length, 0);
+	});
+}
+
+test("a tokenEnv refusal offers the token variables already set, by name only", async () => {
+	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }], { GH_TOKEN: "ghp_secretvalue1", WORK_GITHUB_TOKEN: "ghp_secretvalue2", UNRELATED: "x" });
+	const repo = githubClone();
+	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: "ghp_pasted" }, { cwd: repo.work }), (error: Error) => {
+		assert.match(error.message, /set in pi's environment: GH_TOKEN, WORK_GITHUB_TOKEN/);
+		assert.doesNotMatch(error.message, /secretvalue|UNRELATED|ghp_pasted/);
+		return true;
+	});
+});
+
+test("the label step offers the token variables already set for token auth", async () => {
+	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }], { GITHUB_TOKEN: "ghp_secretvalue" });
+	const repo = githubClone();
+	const { text, details } = await pi.call({ action: "setup", source: "github" }, { cwd: repo.work });
+	assert.match(text, /Token variables set in pi's environment: GITHUB_TOKEN/);
+	assert.doesNotMatch(text, /secretvalue/);
+	assert.deepEqual(details.tokenEnvChoices, ["GITHUB_TOKEN"]);
+});

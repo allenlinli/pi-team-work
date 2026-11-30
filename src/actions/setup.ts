@@ -23,8 +23,34 @@ import { type ActionResult, tail } from "./types.ts";
 export const LABELS_TTT = "3.20.0";
 export const UPGRADE_320 = UPGRADE.replace(/@\^[\d.]+/, `@^${LABELS_TTT}`);
 
-/** Upper case only: a lower-case value (ghp_…, glpat-…) is far more likely a token than a variable name. */
-const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
+/** Prefixes of GitHub and GitLab tokens, refused as a variable name (as ttt's forge/auth.ts does). */
+const TOKEN_PREFIX = /^(gh[pousr]_|github_pat_|glpat-|gloas-)/i;
+
+/** An UPPER_CASE variable name of at most 64 characters that is not a token: at least as strict as ttt's isTokenEnvName. */
+export function isTokenEnvName(value: string): boolean {
+	return /^[A-Z_][A-Z0-9_]{0,63}$/.test(value) && !TOKEN_PREFIX.test(value);
+}
+
+/** The token variables each platform's CLI reads, as ttt's forge/auth.ts lists them. */
+const KNOWN_TOKEN_VARS: Record<"github" | "gitlab", string[]> = {
+	github: ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"],
+	gitlab: ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"],
+};
+
+/** Names (never values) of token variables set in the environment: the provider's known ones first, then other *TOKEN* or *_PAT names. */
+export function tokenEnvChoices(vars: NodeJS.ProcessEnv, source: "github" | "gitlab"): string[] {
+	const other = source === "github" ? KNOWN_TOKEN_VARS.gitlab : KNOWN_TOKEN_VARS.github;
+	const isSet = (name: string) => Boolean(vars[name]?.trim()) && isTokenEnvName(name);
+	const known = KNOWN_TOKEN_VARS[source].filter(isSet);
+	const rest = Object.keys(vars)
+		.filter((name) => /TOKEN|_PAT$|_PAT_/.test(name) && !known.includes(name) && !other.includes(name) && isSet(name))
+		.sort();
+	return [...known, ...rest];
+}
+
+function choicesLine(choices: string[]): string {
+	return choices.length > 0 ? `Token variables set in pi's environment: ${choices.join(", ")}.` : "No token variable is set in pi's environment.";
+}
 const FORGE_ROLES: Record<"github" | "gitlab", LabelRole[]> = { github: ["inProgress", "inReview"], gitlab: ["inProgress", "inReview", "canceled"] };
 const LABEL_FLAGS: Record<LabelRole, string> = { inProgress: "--in-progress-label", inReview: "--in-review-label", canceled: "--canceled-label" };
 
@@ -78,7 +104,7 @@ function forgeTarget(params: TeamWorkParams, project: Project): { target: string
 	);
 }
 
-function labelsChoiceResult(params: TeamWorkParams, target: string, existing: { labels: ExistingLabel[] } | { error: string }, roles: LabelRole[]): ActionResult {
+function labelsChoiceResult(params: TeamWorkParams, target: string, existing: { labels: ExistingLabel[] } | { error: string }, roles: LabelRole[], tokenChoices: string[]): ActionResult {
 	const list = "labels" in existing ? existing.labels : [];
 	const proposals = propose(list);
 	const found = candidates(list);
@@ -96,25 +122,29 @@ function labelsChoiceResult(params: TeamWorkParams, target: string, existing: { 
 		"Show the user the existing labels beside your proposal and ask, for each status, whether to bind an existing label or create a new one (they may edit the names).",
 		`Then call team_work action=setup source=${params.source} again with labels: { inProgress: { name }, inReview: { name }${roles.includes("canceled") ? ", canceled: { name }" : ""} } (color and description for new ones), and createLabels: true when any is new.`,
 		"Also confirm the user (default: the authenticated login) and the auth mode (cli: the logged-in CLI, default; token: a variable named in tokenEnv).",
+		`${choicesLine(tokenChoices)} For auth token, offer these names as tokenEnv choices.`,
 	];
 	return {
 		text: lines.join("\n"),
-		details: { action: "setup", phase: "labels", source: params.source, target, existing: list, proposals, candidates: found, ...("error" in existing ? { labelsError: existing.error } : {}) },
+		details: { action: "setup", phase: "labels", source: params.source, target, tokenEnvChoices: tokenChoices, existing: list, proposals, candidates: found, ...("error" in existing ? { labelsError: existing.error } : {}) },
 	};
 }
 
-async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, initHelp: string): Promise<Plan | ActionResult> {
+async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, initHelp: string, vars: NodeJS.ProcessEnv): Promise<Plan | ActionResult> {
 	const source = params.source as "github" | "gitlab";
 	const { target, host } = forgeTarget(params, project);
 	const roles = FORGE_ROLES[source];
 	const auth = params.auth ?? "cli";
-	if (params.tokenEnv !== undefined && !ENV_NAME.test(params.tokenEnv)) {
-		throw new TeamWorkRefusal("setup: tokenEnv must name an environment variable (like GH_TOKEN), never hold a token; nothing ran.");
+	if (params.tokenEnv !== undefined && !isTokenEnvName(params.tokenEnv)) {
+		// The value is never repeated: it may be a pasted token.
+		throw new TeamWorkRefusal(
+			`setup: tokenEnv must name an environment variable (UPPER_CASE, like ${KNOWN_TOKEN_VARS[source][0]}), never hold a token; the value given is not shown. ${choicesLine(tokenEnvChoices(vars, source))} Nothing ran.`,
+		);
 	}
 	if (params.tokenEnv && auth !== "token") throw new TeamWorkRefusal("setup: tokenEnv goes with auth: token.");
 	const chosen = params.labels ?? {};
 	const existing = await readForgeLabels(ttt, source, host, target);
-	if (!chosen.inProgress?.name?.trim() || !chosen.inReview?.name?.trim()) return labelsChoiceResult(params, target, existing, roles);
+	if (!chosen.inProgress?.name?.trim() || !chosen.inReview?.name?.trim()) return labelsChoiceResult(params, target, existing, roles, tokenEnvChoices(vars, source));
 	if (chosen.canceled && source !== "gitlab") throw new TeamWorkRefusal("setup: a canceled label is GitLab only (GitHub closes as not planned).");
 
 	const known = "labels" in existing ? existing.labels : undefined;
@@ -257,7 +287,7 @@ export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<Ac
 	const ttt = deps.ttt(project.checkout, pinned);
 	const help = await ttt.run(["init", "--help"]);
 	const initHelp = help.stdout + help.stderr;
-	const planned = params.source === "github" || params.source === "gitlab" ? await planForge(params, project, ttt, initHelp) : planOther(params, deps.env);
+	const planned = params.source === "github" || params.source === "gitlab" ? await planForge(params, project, ttt, initHelp, deps.env) : planOther(params, deps.env);
 	if (!("argv" in planned)) return planned;
 	const plan = planned;
 
