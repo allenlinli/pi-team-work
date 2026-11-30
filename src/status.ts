@@ -173,6 +173,11 @@ function sourceLabel(source: string): string {
 	}
 }
 
+/** The workspace's source and target, encoded: `github owner/repo`, `local board MP`. */
+export function workspaceTarget(w: WorkspaceStatus): string {
+	return [sourceLabel(w.source), safeId(w.target)].filter(Boolean).join(" ");
+}
+
 /** Every value from .ttt or the record is encoded here (sanitize.ts), so none can read as an instruction. */
 export function statusLine(state: ProjectState): string {
 	return capLine(render(state));
@@ -192,7 +197,7 @@ function render(state: ProjectState): string {
 		}
 		case "workspace": {
 			const w = state.workspace;
-			const parts = [`ttt: ${[sourceLabel(w.source), safeId(w.target)].filter(Boolean).join(" ")}`];
+			const parts = [`ttt: ${workspaceTarget(w)}`];
 			const user = safeId(w.user);
 			if (w.personalMissing) parts.push("you: not set up (run ttt init)");
 			else if (user) parts.push(`you: ${user}`);

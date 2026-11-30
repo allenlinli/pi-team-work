@@ -21,6 +21,7 @@ import { readDecision, today, writeDecision } from "../decisions.ts";
 import { candidates, type ExistingLabel, type LabelRole, normalizeColor, propose, readForgeLabels, ROLE_TITLES, sameLabel } from "../labels.ts";
 import type { SetupLabelParam, TeamWorkParams } from "../params.ts";
 import { legacyPaths, PATHS_TTT, parsePaths, type TttPaths } from "../paths.ts";
+import { DEFAULT_HOST, describeShared, readSharedProject, type SharedProject } from "../shared-project.ts";
 import { type Project, workspaceDir } from "../project.ts";
 import { outputOf, TeamWorkRefusal, type Ttt, UPGRADE } from "../ttt.ts";
 import type { Confirmer } from "./handoff.ts";
@@ -176,15 +177,100 @@ function labelsChoiceResult(params: TeamWorkParams, target: string, existing: { 
 	};
 }
 
+/** A forge's auth mode and the effective token variable, explicit or ttt's default, checked before any read, preview, or run. */
+function forgeAuth(params: TeamWorkParams, vars: NodeJS.ProcessEnv, source: "github" | "gitlab") {
+	const auth = params.auth ?? "cli";
+	if (params.tokenEnv !== undefined && auth !== "token") throw new TeamWorkRefusal("setup: tokenEnv goes with auth: token; nothing ran.");
+	const tokenEnv = auth === "token" ? (params.tokenEnv ?? DEFAULT_TOKEN_ENV[source]) : undefined;
+	if (tokenEnv !== undefined) checkTokenEnv(tokenEnv, vars, source);
+	const cli = source === "github" ? "gh" : "glab";
+	return {
+		auth,
+		tokenEnv,
+		tokenNote: tokenEnv ? `token from $${tokenEnv}, read by ttt at each request` : `cli (the logged-in ${cli})`,
+		/** Whose credentials ttt sends to the forge. */
+		credentials: tokenEnv ? `$${tokenEnv}` : `the logged-in ${cli}`,
+		argv: ["--auth", auth, ...(tokenEnv ? ["--token-env", tokenEnv] : [])],
+	};
+}
+
+function requireLinearKey(vars: NodeJS.ProcessEnv): void {
+	if (!vars.LINEAR_API_KEY?.trim() && !vars.LINEAR_ACCESS_TOKEN?.trim()) {
+		throw new TeamWorkRefusal(
+			"setup of Linear reads its key from LINEAR_API_KEY (or LINEAR_ACCESS_TOKEN) in pi's environment, which is not set. Have the user store the key with your secret tool into their shell profile or .ttt/.env, never in a tool argument, then restart pi and call setup again. Nothing ran.",
+		);
+	}
+}
+
+function requireTrelloKeys(vars: NodeJS.ProcessEnv): void {
+	if (!vars.TRELLO_API_KEY?.trim() || !vars.TRELLO_TOKEN?.trim()) {
+		throw new TeamWorkRefusal(
+			"setup of Trello reads TRELLO_API_KEY and TRELLO_TOKEN from pi's environment, and at least one is not set. Have the user store them with your secret tool, never in a tool argument, then restart pi and call setup again. Nothing ran.",
+		);
+	}
+}
+
+/**
+ * Personal setup in a clone whose team shared `.ttt/project.toon`: ttt's
+ * personal init, given only who you are and how you authenticate, plus the
+ * shared target itself so ttt can pin it as confirmed. No label, key, or share
+ * flag: the team's settings are not changed.
+ */
+function planPersonal(params: TeamWorkParams, shared: SharedProject, file: string, vars: NodeJS.ProcessEnv): Plan {
+	const fixed = `the shared project in ${file}`;
+	if (params.source && params.source !== shared.source) {
+		throw new TeamWorkRefusal(`setup: ${file} sets ${describeShared(shared)}; personal setup cannot switch to ${params.source}. Nothing ran.`);
+	}
+	for (const name of ["labels", "createLabels", "key"] as const) {
+		if (params[name] !== undefined) {
+			throw new TeamWorkRefusal(`setup: ${name} belongs to ${fixed}, which personal setup never changes; change it with team_work action=labels or in project.toon. Nothing ran.`);
+		}
+	}
+	checkArg("user", params.user);
+	const named = params.user?.trim();
+	const user = named ? ["--user", named] : [];
+	const userLine = `User: ${named || (shared.source === "local" ? "your OS user name" : shared.source === "linear" ? "ttt's default" : "the authenticated login")}`;
+	const header = [`Personal setup for ${fixed}: only your identity and credentials are set; the team's settings there are not changed.`, `Shared target: ${describeShared(shared)}`];
+	const plan = (argv: string[], summary: string[]): Plan => ({ source: shared.source, argv, summary: [...header, ...summary], target: shared.target, labels: [], styleAfter: [], json: false });
+
+	if (shared.source === "github" || shared.source === "gitlab") {
+		const flag = shared.source === "github" ? "--repo" : "--project";
+		if ((params.repo && params.repo.trim() !== shared.target) || (params.host && params.host.trim().toLowerCase() !== shared.host)) {
+			throw new TeamWorkRefusal(`setup: ${file} sets ${shared.target} on ${shared.host}; personal setup confirms that target and no other. Nothing ran.`);
+		}
+		if (params.team) throw new TeamWorkRefusal("setup: team is not a GitHub or GitLab option. Nothing ran.");
+		const auth = forgeAuth(params, vars, shared.source);
+		return plan(
+			["init", "--source", shared.source, "-y", flag, shared.target, ...(shared.host !== DEFAULT_HOST[shared.source] ? ["--host", shared.host] : []), ...user, ...auth.argv],
+			[`Confirming this target lets your credentials (${auth.credentials}) go to ${shared.host} for ${shared.target}.`, userLine, `Auth: ${auth.tokenNote}`],
+		);
+	}
+	if (params.repo || params.host || params.auth || params.tokenEnv) throw new TeamWorkRefusal(`setup: repo, host, auth, and tokenEnv are for GitHub and GitLab, not ${shared.source}. Nothing ran.`);
+	if (params.team && params.team.trim() !== shared.target) {
+		throw new TeamWorkRefusal(`setup: ${file} sets ${describeShared(shared)}; personal setup confirms that target and no other. Nothing ran.`);
+	}
+	switch (shared.source) {
+		case "local":
+			return plan(["init", "--source", "local", "-y", "--team", shared.target, ...user], ["Confirming this target pins it for you; no credentials leave this machine (local board).", userLine]);
+		case "linear":
+			requireLinearKey(vars);
+			return plan(["init", "--source", "linear", "-y", "--team", shared.target, ...user], [`Confirming this target lets your LINEAR_API_KEY go to Linear for team ${shared.target}.`, userLine]);
+		case "trello":
+			if (!named) throw new TeamWorkRefusal("setup of a shared Trello board needs user (the member), as the user named it; ttt matches it exactly or refuses. Nothing ran.");
+			requireTrelloKeys(vars);
+			// The `=` form, so a value can never be read as another flag.
+			return plan(
+				["init", "--source", "trello", "-y", `--team-id=${shared.target}`, `--user=${named}`],
+				[`Confirming this target lets your TRELLO_API_KEY and TRELLO_TOKEN go to Trello for board ${shared.target}.`, `Member: ${named} (ttt matches the id, username, or full name exactly, or refuses)`],
+			);
+	}
+}
+
 async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, initHelp: string, vars: NodeJS.ProcessEnv): Promise<Plan | ActionResult> {
 	const source = params.source as "github" | "gitlab";
 	const { target, host } = forgeTarget(params, project);
 	const roles = FORGE_ROLES[source];
-	const auth = params.auth ?? "cli";
-	if (params.tokenEnv !== undefined && auth !== "token") throw new TeamWorkRefusal("setup: tokenEnv goes with auth: token; nothing ran.");
-	// The effective name, explicit or ttt's default, is checked before any label read, preview, or run.
-	const tokenEnv = auth === "token" ? (params.tokenEnv ?? DEFAULT_TOKEN_ENV[source]) : undefined;
-	if (tokenEnv !== undefined) checkTokenEnv(tokenEnv, vars, source);
+	const { auth, tokenEnv, tokenNote } = forgeAuth(params, vars, source);
 	const chosen = params.labels ?? {};
 	const existing = await readForgeLabels(ttt, source, host, target);
 	if (!chosen.inProgress?.name?.trim() || !chosen.inReview?.name?.trim()) return labelsChoiceResult(params, target, existing, roles, tokenEnvChoices(vars, source));
@@ -238,7 +324,6 @@ async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, ini
 	];
 	const describe = (l: PlannedLabel) =>
 		l.mode === "bind" ? `${l.name} (bind existing)` : `${l.name} (${l.mode === "create" ? "create" : "create if missing"}${l.color ? `, color ${l.color}` : ""})`;
-	const tokenNote = tokenEnv ? `token from $${tokenEnv}, read by ttt at each request` : "cli (the logged-in " + (source === "github" ? "gh" : "glab") + ")";
 	const summary = [
 		`Source: ${source}`,
 		`${source === "github" ? "Repo" : "Project"}: ${target}${host ? ` on ${host}` : ""}`,
@@ -285,11 +370,7 @@ async function planTrello(params: TeamWorkParams, vars: NodeJS.ProcessEnv, ttt: 
 	if (!params.team?.trim() || !params.user?.trim()) {
 		throw new TeamWorkRefusal("setup of Trello needs team (the board) and user (the member), as the user named them: ttt would otherwise pick the first. Nothing ran.");
 	}
-	if (!vars.TRELLO_API_KEY?.trim() || !vars.TRELLO_TOKEN?.trim()) {
-		throw new TeamWorkRefusal(
-			"setup of Trello reads TRELLO_API_KEY and TRELLO_TOKEN from pi's environment, and at least one is not set. Have the user store them with your secret tool, never in a tool argument, then restart pi and call setup again. Nothing ran.",
-		);
-	}
+	requireTrelloKeys(vars);
 	if (!["--resolve", "--team-id", "--user-id"].every((flag) => initHelp.includes(flag))) {
 		throw needs320("Setting up Trello (ttt init --resolve, --team-id, and --user-id, which check the board and member and select them by id)");
 	}
@@ -322,11 +403,7 @@ function planOther(params: TeamWorkParams, env: NodeJS.ProcessEnv): Plan {
 	if (params.auth || params.tokenEnv) throw new TeamWorkRefusal(`setup: auth and tokenEnv are for GitHub and GitLab, not ${source}.`);
 	checkArg("team", params.team);
 	checkArg("user", params.user);
-	if (source === "linear" && !env.LINEAR_API_KEY?.trim() && !env.LINEAR_ACCESS_TOKEN?.trim()) {
-		throw new TeamWorkRefusal(
-			"setup of Linear reads its key from LINEAR_API_KEY (or LINEAR_ACCESS_TOKEN) in pi's environment, which is not set. Have the user store the key with your secret tool into their shell profile or .ttt/.env, never in a tool argument, then restart pi and call setup again. Nothing ran.",
-		);
-	}
+	if (source === "linear") requireLinearKey(env);
 	const argv = ["init", "--source", source, "-y", ...(params.team ? ["--team", params.team] : []), ...(params.user ? ["--user", params.user] : [])];
 	const summary = [
 		`Source: ${source === "local" ? "local board (.ttt/local, no account)" : source}`,
@@ -425,7 +502,6 @@ export interface SetupDeps {
 }
 
 export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<ActionResult> {
-	if (!params.source) throw new TeamWorkRefusal("setup needs source: github, gitlab, linear, trello, or local.");
 	const project = await deps.project(deps.cwd);
 	if (project.mismatch) {
 		throw new TeamWorkRefusal(
@@ -439,8 +515,18 @@ export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<Ac
 	const ttt = deps.ttt(project.checkout, pinned);
 	const help = await ttt.run(["init", "--help"]);
 	const initHelp = help.stdout + help.stderr;
-	const planned =
-		params.source === "github" || params.source === "gitlab"
+	// A team's shared project.toon (always in the workspace itself) fixes source, target, and labels: only the personal parts are asked.
+	const sharedFile = join(workspace.dir, "project.toon");
+	const personalOnly = existsSync(sharedFile);
+	if (personalOnly && !initHelp.includes("--share-project")) {
+		throw new TeamWorkRefusal(
+			`setup: this project shares its ttt settings in ${sharedFile}, which needs ttt ≥${PATHS_TTT}. Upgrade with \`${UPGRADE.replace(/@\^[\d.]+/, `@^${PATHS_TTT}`)}\`; nothing ran.`,
+		);
+	}
+	if (!personalOnly && !params.source) throw new TeamWorkRefusal("setup needs source: github, gitlab, linear, trello, or local.");
+	const planned = personalOnly
+		? planPersonal(params, readSharedProject(sharedFile), inside(project.checkout, sharedFile) ?? sharedFile, deps.env)
+		: params.source === "github" || params.source === "gitlab"
 			? await planForge(params, project, ttt, initHelp, deps.env)
 			: params.source === "trello"
 				? await planTrello(params, deps.env, ttt, initHelp)
@@ -476,6 +562,7 @@ export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<Ac
 		workspace: workspace.dir,
 		...(personal ? { personal } : {}),
 		share: share.share,
+		personalOnly,
 		argv: plan.argv,
 		commands,
 	};

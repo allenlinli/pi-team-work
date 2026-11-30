@@ -12,11 +12,11 @@
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { projectKey } from "./decisions.ts";
+import { projectKey, readDecision } from "./decisions.ts";
 import { createPathsCache } from "./paths.ts";
 import { type Project, type Remote, resolveProject, sessionEnv } from "./project.ts";
 import { safeId, safePath } from "./sanitize.ts";
-import { type ProjectState, projectState, statusLine } from "./status.ts";
+import { type ProjectState, projectState, statusLine, type WorkspaceStatus, workspaceTarget } from "./status.ts";
 import type { Runner } from "./ttt.ts";
 
 export const SECTION = "team_work";
@@ -52,6 +52,16 @@ export function setupInstruction(project: Project): string {
 	].join("\n");
 }
 
+/** For a clone whose team shared .ttt/project.toon but where this user has no personal ttt config yet. */
+export function personalInstruction(workspace: WorkspaceStatus): string {
+	return [
+		`This project shares its ttt settings in .ttt/project.toon (${workspaceTarget(workspace)}), but the user has no personal ttt config here yet.`,
+		"At the first suitable moment (once the user's current request is clear, not in the middle of a tool chain), ask the user once, with your question tool, whether to set up their personal ttt config for this shared project, so they can claim and hand off its tickets. Offer yes or no; this is not the full setup: the source, target, and labels are the team's and stay as they are.",
+		"For yes, call `team_work action=setup` without source or labels. On GitHub or GitLab confirm the user (default: the authenticated login) and auth (cli by default, or token with tokenEnv naming a variable that is set); Trello needs user (the member); Linear and Trello keys come from the environment. setup shows the shared target and that confirming it lets the user's credentials go to that host, and runs only after they confirm.",
+		"For no, call `team_work action=decline`. Ask only once: if the user dismisses the question, do not ask again in this session.",
+	].join("\n");
+}
+
 interface SessionView {
 	getSessionId(): string;
 	getBranch(): { type: string; customType?: string }[];
@@ -62,6 +72,15 @@ function alreadyInstructed(sessionManager: SessionView | undefined): boolean {
 		return sessionManager?.getBranch().some((e) => e.type === "custom_message" && e.customType === SETUP_MESSAGE) ?? false;
 	} catch {
 		return false;
+	}
+}
+
+/** Whether the user declined tracking for this project; an unreadable record counts as declined, so nothing is asked. */
+function declined(env: NodeJS.ProcessEnv, key: string): boolean {
+	try {
+		return readDecision(env, key)?.state === "declined";
+	} catch {
+		return true;
 	}
 }
 
@@ -93,11 +112,13 @@ export function registerPrompt(pi: ExtensionAPI, env: NodeJS.ProcessEnv, runner:
 		event.systemPromptOptions.sections[SECTION] = line;
 		if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, line);
 
-		if (state.kind !== "undecided" || !ctx.hasUI || event.messageType !== "user") return;
+		const personal = state.kind === "workspace" && state.workspace.personalMissing === true && !declined(env, resolved.key);
+		if ((state.kind !== "undecided" && !personal) || !ctx.hasUI || event.messageType !== "user") return;
 		const sessionManager = ctx.sessionManager as unknown as SessionView | undefined;
 		const session = sessionManager?.getSessionId() ?? "";
 		if (instructed.has(session) || alreadyInstructed(sessionManager)) return;
 		instructed.add(session);
-		return { message: { customType: SETUP_MESSAGE, content: setupInstruction(resolved), display: false } };
+		const content = state.kind === "workspace" ? personalInstruction(state.workspace) : setupInstruction(resolved);
+		return { message: { customType: SETUP_MESSAGE, content, display: false } };
 	});
 }
