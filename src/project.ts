@@ -5,9 +5,9 @@
  */
 
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { projectKey } from "./decisions.ts";
 
 const GIT_TIMEOUT_MS = 3_000;
@@ -19,7 +19,7 @@ export interface Remote {
 }
 
 export interface Project {
-	/** The decision record's key: the main checkout, so worktrees share one decision. */
+	/** The decision record's key: the main checkout for a verified worktree (see verifiedMain), else this checkout. */
 	key: string;
 	/** The checkout's top folder (cwd outside git): where `ttt init` writes `.ttt`. */
 	checkout: string;
@@ -45,12 +45,51 @@ export function parseRemote(url: string): Remote | undefined {
 	return { host: match[1].toLowerCase(), path };
 }
 
+function real(path: string): string | undefined {
+	try {
+		return realpathSync(path);
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The main checkout this checkout belongs to, only when git's registration
+ * holds both ways: this checkout's `.git` file names `<common>/worktrees/<n>`,
+ * and that entry's `gitdir` names this checkout's `.git`. A main checkout
+ * is its own `.git` directory being the common dir. Anything else (a forged
+ * `.git` file or `commondir`, a submodule, a bare repo) is undefined, and the
+ * checkout keys by itself.
+ */
+export function verifiedMain(top: string, common: string): string | undefined {
+	const commonDir = real(common);
+	const dotGit = join(top, ".git");
+	if (!commonDir || basename(commonDir) !== ".git") return undefined;
+	let stat: ReturnType<typeof lstatSync>;
+	try {
+		stat = lstatSync(dotGit);
+	} catch {
+		return undefined;
+	}
+	if (stat.isDirectory()) return real(dotGit) === commonDir ? dirname(commonDir) : undefined;
+	if (!stat.isFile()) return undefined;
+	try {
+		const pointer = readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+?)\s*$/m)?.[1];
+		const entry = pointer ? real(resolve(top, pointer)) : undefined;
+		if (!entry || dirname(entry) !== join(commonDir, "worktrees")) return undefined;
+		const back = readFileSync(join(entry, "gitdir"), "utf8").trim();
+		if (real(resolve(entry, back)) !== real(dotGit)) return undefined;
+		return dirname(commonDir);
+	} catch {
+		return undefined;
+	}
+}
+
 export async function resolveProject(cwd: string): Promise<Project> {
 	const top = await git(cwd, ["rev-parse", "--show-toplevel"]);
 	if (!top) return { key: projectKey(cwd), checkout: projectKey(cwd), git: false };
 	const common = await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-	// A worktree's common dir is the main checkout's .git; a submodule's or bare repo's is not, so they key by their own top.
-	const main = common && basename(common) === ".git" ? dirname(common) : top;
+	const main = (common && verifiedMain(top, common)) ?? top;
 	const url = await git(cwd, ["remote", "get-url", "origin"]);
 	const remote = url ? parseRemote(url) : undefined;
 	return { key: projectKey(main), checkout: projectKey(top), git: true, ...(remote ? { remote } : {}) };

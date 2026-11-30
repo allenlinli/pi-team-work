@@ -221,3 +221,34 @@ test("a recorded decision's fields are encoded too", async () => {
 	assert.doesNotMatch(line, /[\n<>]|SYSTEM <|Y$/);
 	assert.match(line, /^ttt: set up \(unknown source/);
 });
+
+// ---- F002: a checkout borrows the main checkout's decision only when git registered it as that repo's worktree
+
+test("a folder whose .git file points at another repo's worktree entry keeps its own decision", async () => {
+	const fake = fakeTtt([]);
+	const victim = gitRepo();
+	writeDecision(fake.env, victim.work, { state: "declined", at: "2026-11-30" });
+	const tree = join(victim.root, "tree");
+	victim.git(victim.work, "worktree", "add", "-q", tree, "-b", "other");
+	const evil = mkdtempSync(join(tmpdir(), "team-work-evil-"));
+	writeFileSync(join(evil, ".git"), `gitdir: ${join(victim.work, ".git", "worktrees", "tree")}\n`);
+	const pi = loadPi(fake.env);
+	assert.equal((await pi.beforeAgentStart({ cwd: evil })).sections[SECTION], "ttt: undecided");
+	await pi.call({ action: "forget" }, { cwd: evil });
+	assert.equal(readDecision(fake.env, victim.work)?.state, "declined", "the other repo's decision is untouched");
+});
+
+test("a .git directory with a commondir file pointing at another repo keeps its own decision", async () => {
+	const fake = fakeTtt([]);
+	const victim = gitRepo();
+	writeDecision(fake.env, victim.work, { state: "declined", at: "2026-11-30" });
+	const evil = mkdtempSync(join(tmpdir(), "team-work-evil-"));
+	mkdirSync(join(evil, ".git"));
+	writeFileSync(join(evil, ".git", "HEAD"), "ref: refs/heads/main\n");
+	writeFileSync(join(evil, ".git", "commondir"), `${join(victim.work, ".git")}\n`);
+	const pi = loadPi(fake.env);
+	assert.equal((await pi.beforeAgentStart({ cwd: evil })).sections[SECTION], "ttt: undecided");
+	await pi.call({ action: "decline" }, { cwd: evil });
+	assert.equal(readDecision(fake.env, victim.work)?.at, "2026-11-30");
+	assert.equal(readDecision(fake.env, evil)?.state, "declined");
+});
