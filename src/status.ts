@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { decode } from "@toon-format/toon";
 import { type Decision, readDecision } from "./decisions.ts";
 import { findTttDir, type Project } from "./project.ts";
+import { capLine, knownSource, safeDate, safeId, safePath } from "./sanitize.ts";
 
 export interface WorkspaceStatus {
 	dir: string;
@@ -100,7 +101,7 @@ export function readWorkspace(dir: string): WorkspaceStatus | undefined {
 				const value = str(entry[field]);
 				if (value) names.add(value);
 			}
-			user ??= str(entry.displayName) ?? str(entry.id) ?? key;
+			user ??= str(entry.id) ?? key;
 		} else user ??= key;
 	}
 
@@ -130,31 +131,48 @@ export function projectState(env: NodeJS.ProcessEnv, cwd: string, project: Proje
 }
 
 function sourceLabel(source: string): string {
-	if (source === "local") return "local board";
-	if (source === "linear") return "linear team";
-	if (source === "trello") return "trello board";
-	return source;
+	switch (knownSource(source)) {
+		case "local":
+			return "local board";
+		case "linear":
+			return "linear team";
+		case "trello":
+			return "trello board";
+		case "github":
+			return "github";
+		case "gitlab":
+			return "gitlab";
+		default:
+			return "unknown source";
+	}
 }
 
+/** Every value from .ttt or the record is encoded here (sanitize.ts), so none can read as an instruction. */
 export function statusLine(state: ProjectState): string {
+	return capLine(render(state));
+}
+
+function render(state: ProjectState): string {
 	switch (state.kind) {
 		case "undecided":
 			return "ttt: undecided";
 		case "declined":
-			return `ttt: not set up (declined ${state.at})`;
+			return `ttt: not set up (declined ${safeDate(state.at) ?? "on an unknown date"})`;
 		case "unreadable":
-			return `ttt: ${state.dir}/.ttt has no readable config.toon`;
+			return `ttt: ${safePath(state.dir)}/.ttt has no readable config.toon`;
 		case "recorded": {
 			const { source, target, at } = state.decision;
-			return `ttt: set up (${[source, target].filter(Boolean).join(" ")}, ${at}) · no .ttt workspace in this folder`;
+			return `ttt: set up (${[sourceLabel(source), safeId(target)].filter(Boolean).join(" ")}, ${safeDate(at) ?? "unknown date"}) · no .ttt workspace in this folder`;
 		}
 		case "workspace": {
 			const w = state.workspace;
-			const parts = [`ttt: ${[sourceLabel(w.source), w.target].filter(Boolean).join(" ")}`];
-			if (w.user) parts.push(`you: ${w.user}`);
+			const parts = [`ttt: ${[sourceLabel(w.source), safeId(w.target)].filter(Boolean).join(" ")}`];
+			const user = safeId(w.user);
+			if (user) parts.push(`you: ${user}`);
 			const ids = w.inProgress;
-			parts.push(ids.length === 0 ? "in progress: none" : `in progress: ${ids.length} (${[...ids.slice(0, 3), ...(ids.length > 3 ? ["…"] : [])].join(", ")})`);
-			if (w.missingLabels) {
+			const shown = ids.slice(0, 3).map((id) => safeId(id) ?? "?");
+			parts.push(ids.length === 0 ? "in progress: none" : `in progress: ${ids.length} (${[...shown, ...(ids.length > 3 ? ["…"] : [])].join(", ")})`);
+			if (w.missingLabels && knownSource(w.source) && (w.source === "github" || w.source === "gitlab")) {
 				parts.push(w.missingLabels.length === 0 ? "labels ok" : `labels missing: ${w.missingLabels.join(", ")} (team_work action=labels)`);
 			}
 			return parts.join(" · ");

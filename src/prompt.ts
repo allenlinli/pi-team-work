@@ -12,6 +12,7 @@ import { dirname } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { projectKey } from "./decisions.ts";
 import { type Project, type Remote, resolveProject } from "./project.ts";
+import { safeId, safePath } from "./sanitize.ts";
 import { projectState, statusLine } from "./status.ts";
 
 export const SECTION = "team_work";
@@ -24,8 +25,10 @@ export function isSubagent(env: NodeJS.ProcessEnv): boolean {
 
 function forgeOf(remote: Remote | undefined): string | undefined {
 	if (!remote) return undefined;
-	if (remote.host === "github.com" || remote.host.includes("github")) return `GitHub issues of ${remote.path}`;
-	if (remote.host === "gitlab.com" || remote.host.includes("gitlab")) return `GitLab issues of ${remote.path}`;
+	const path = safeId(remote.path);
+	if (!path) return undefined;
+	if (remote.host === "github.com" || remote.host.includes("github")) return `GitHub issues of ${path}`;
+	if (remote.host === "gitlab.com" || remote.host.includes("gitlab")) return `GitLab issues of ${path}`;
 	return undefined;
 }
 
@@ -33,7 +36,7 @@ export function setupInstruction(project: Project): string {
 	const forge = forgeOf(project.remote);
 	const external = [forge ?? "GitHub or GitLab issues of this repo", "Linear", "Trello"].join(", ");
 	return [
-		`Ticket tracking is undecided for this project (${project.key}).`,
+		`Ticket tracking is undecided for this project (${safePath(project.key)}).`,
 		"At the first suitable moment (once the user's current request is clear, not in the middle of a tool chain), ask the user once, with your question tool, whether they want ticket tracking here. Offer:",
 		`1. An external tracker: ${external}.`,
 		"2. A local ttt board (recommend this as the minimum, even for a solo developer: no account, the tickets stay in .ttt/local).",
@@ -75,8 +78,9 @@ export function registerPrompt(pi: ExtensionAPI, env: NodeJS.ProcessEnv): void {
 		let state: ReturnType<typeof projectState>;
 		try {
 			state = projectState(env, ctx.cwd, resolved);
-		} catch (error) {
-			event.systemPromptOptions.sections[SECTION] = `ttt: status unavailable (${(error as Error).message})`;
+		} catch {
+			// Never the exception's text: it can quote file contents.
+			event.systemPromptOptions.sections[SECTION] = "ttt: status unavailable (the decision record could not be read)";
 			return;
 		}
 		const line = statusLine(state);
