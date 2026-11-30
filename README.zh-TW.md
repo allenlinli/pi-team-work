@@ -39,7 +39,8 @@ setup 從 `ttt --version` 得知安裝的 ttt 支援哪些功能；每個版本�
 你確認了才執行。沒有 UI 時只回傳預覽，什麼都不跑。
 用 ttt 3.21 以上時，對話框還會顯示個人設定放在哪裡（使用者設定資料夾，例如 `~/.config/ttt/projects/<hash>/`），以及專案設定要不要共用。共用會寫出 `.ttt/project.toon`，讓團隊提交進 repo。預設不共用，要共用得明說（`shareProject: true`），而 setup 一律明確傳 `--share-project` 或 `--no-share-project`。已經共用的專案維持共用：ttt 無法取消共用，所以在這種專案裡 setup 會拒絕 `shareProject: false`。
 
-如果 clone 下來的 repo 裡，團隊已經共用了 `.ttt/project.toon`，agent 只會提議設定你的個人部分，不走完整流程：來源、目標和標籤都是團隊的。這時 setup 不必給來源或標籤，它執行 ttt 的個人 init，只帶你的使用者和驗證方式（`tokenEnv` 檢查和完整流程一樣），再加上共用的目標，讓 ttt 記下這是你確認過的。它不傳任何標籤、key 或共用旗標。執行前，對話框會顯示共用的目標，以及確認之後你的憑證會送往哪個主機。ttt 會拒絕的 `project.toon`，這裡也拒絕。Trello 需要 `user`（成員），ttt 只接受完全相符的成員，否則拒絕。共用的 Linear 團隊或 Trello 看板需要 ttt 3.21.1 以上，因為 3.21.0 不會拿它們跟你確認的目標比對；GitHub 或 GitLab 目標只需 3.21.0。Linear 或 Trello 設定加上 `shareProject: true` 時，同樣要 3.21.1：執行前若出現 `project.toon`，這次 init 就會變成個人 init。
+如果 clone 下來的 repo 裡，團隊已經共用了 `.ttt/project.toon`，agent 只會提議設定你的個人部分，不走完整流程：來源、目標和標籤都是團隊的。這時 setup 不必給來源或標籤，它執行 ttt 的個人 init，只帶你的使用者和驗證方式（`tokenEnv` 檢查和完整流程一樣），再加上共用的目標，讓 ttt 記下這是你確認過的。它不傳任何標籤、key 或共用旗標。執行前，對話框會顯示共用的目標，以及確認之後你的憑證會送往哪個主機。ttt 會拒絕的 `project.toon`，這裡也拒絕。Trello 需要 `user`（成員），ttt 只接受完全相符的成員，否則拒絕。共用的 Linear 團隊或 Trello 看板需要 ttt 3.21.1 以上，因為 3.21.0 不會拿它們跟你確認的目標比對；GitHub 或 GitLab 目標只需 3.21.0。Linear 或 Trello 設定加上 `shareProject: true` 時，同樣要 3.21.1：執行前若出現 `project.toon`，這次 init 就會變成個人 init。這種 Linear 設定還必須給 `team`，並顯示在確認畫面上，讓 ttt 有團隊可以比對。
+setup 只讀一次 `.ttt/project.toon`，由這一次讀到的內容決定要走個人設定還是共用選擇。ttt 執行前會再讀一次；如果你確認期間檔案出現、改動或消失，就什麼都不跑，並請你重新執行 setup。
 參數裡從不放 token：token 驗證只傳變數名稱，Linear 和 Trello 的金鑰從環境變數讀。
 變數名稱的檢查和 ttt 一樣嚴格，而且必須是 pi 環境裡已經設定的變數。輸入和某個憑證變數的值相同時會被拒絕。拒絕訊息從不複述輸入，只列出已經設定的 token 變數名稱。
 Trello 要指定看板和成員。確認之前，setup 會先透過 ttt（`ttt init --resolve`）找出兩者並顯示它們的 id。找不到的名稱直接拒絕，絕不退回第一個看板或成員。之後 init 以確認過的 id（`--team-id`、`--user-id`）執行，所以確認之後看板改名，也改變不了設定的是哪一個。

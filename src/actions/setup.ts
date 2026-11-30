@@ -21,7 +21,7 @@ import { readDecision, today, writeDecision } from "../decisions.ts";
 import { candidates, type ExistingLabel, type LabelRole, normalizeColor, propose, readForgeLabels, ROLE_TITLES, sameLabel } from "../labels.ts";
 import type { SetupLabelParam, TeamWorkParams } from "../params.ts";
 import { atLeast, legacyPaths, PATHS_TTT, parsePaths, parseVersion, type TttPaths } from "../paths.ts";
-import { DEFAULT_HOST, describeShared, readSharedProject, type SharedProject } from "../shared-project.ts";
+import { DEFAULT_HOST, describeShared, parseSharedProject, type SharedProject, type SharedSnapshot, sameSnapshot, snapshotShared } from "../shared-project.ts";
 import { type Project, workspaceDir } from "../project.ts";
 import { outputOf, TeamWorkRefusal, type Ttt, UPGRADE } from "../ttt.ts";
 import type { Confirmer } from "./handoff.ts";
@@ -496,17 +496,17 @@ async function filePaths(ttt: Ttt, workspace: string, version: string | undefine
 type Share = "yes" | "no" | "kept" | "unsupported";
 
 /** The share-project choice for the run: its flag, and the confirmation's line. */
-function shareChoice(params: TeamWorkParams, version: string | undefined, paths: TttPaths): { share: Share; flag?: string; line?: string } {
+function shareChoice(params: TeamWorkParams, version: string | undefined, shared: SharedSnapshot, file: string): { share: Share; flag?: string; line?: string } {
 	if (!atLeast(version, PATHS_TTT)) {
 		if (params.shareProject === true) {
 			throw new TeamWorkRefusal(`setup: sharing project settings (ttt init --share-project) needs ttt ≥${PATHS_TTT}; nothing ran. Upgrade: ${UPGRADE.replace(/@\^[\d.]+/, `@^${PATHS_TTT}`)}.`);
 		}
 		return { share: "unsupported" };
 	}
-	if (existsSync(paths.project)) {
+	if (shared.exists) {
 		if (params.shareProject === false) {
 			throw new TeamWorkRefusal(
-				`setup: this project is already shared (${paths.project} exists); ttt cannot unshare it. To stop sharing, untrack that file in git yourself, then call setup again; nothing ran.`,
+				`setup: this project is already shared (${file} exists); ttt cannot unshare it. To stop sharing, untrack that file in git yourself, then call setup again; nothing ran.`,
 			);
 		}
 		return { share: "kept", line: "Share project settings: already shared (.ttt/project.toon exists)" };
@@ -571,7 +571,9 @@ export async function setup(raw: TeamWorkParams, deps: SetupDeps): Promise<Actio
 	const version = parseVersion((await ttt.run(["--version"])).stdout);
 	// A team's shared project.toon (always in the workspace itself) fixes source, target, and labels: only the personal parts are asked.
 	const sharedFile = join(workspace.dir, "project.toon");
-	const personalOnly = existsSync(sharedFile);
+	// One snapshot decides personal-only and sharing; a second one just before ttt runs must match it.
+	const snapshot = snapshotShared(sharedFile);
+	const personalOnly = snapshot.exists;
 	if (personalOnly && !atLeast(version, PATHS_TTT)) {
 		throw new TeamWorkRefusal(
 			`setup: this project shares its ttt settings in ${sharedFile}, which needs ttt ≥${PATHS_TTT}. Upgrade with \`${UPGRADE.replace(/@\^[\d.]+/, `@^${PATHS_TTT}`)}\`; nothing ran.`,
@@ -579,7 +581,7 @@ export async function setup(raw: TeamWorkParams, deps: SetupDeps): Promise<Actio
 	}
 	if (!personalOnly && !params.source) throw new TeamWorkRefusal("setup needs source: github, gitlab, linear, trello, or local.");
 	const planned = personalOnly
-		? planPersonal(params, readSharedProject(sharedFile), inside(project.checkout, sharedFile) ?? sharedFile, deps.env, version)
+		? planPersonal(params, parseSharedProject(snapshot, sharedFile), inside(project.checkout, sharedFile) ?? sharedFile, deps.env, version)
 		: params.source === "github" || params.source === "gitlab"
 			? await planForge(params, project, ttt, version, deps.env)
 			: params.source === "trello"
@@ -589,7 +591,11 @@ export async function setup(raw: TeamWorkParams, deps: SetupDeps): Promise<Actio
 	const plan = planned;
 
 	const paths = await filePaths(ttt, workspace.dir, version);
-	const share = shareChoice(params, version, paths);
+	const share = shareChoice(params, version, snapshot, sharedFile);
+	// A shared Linear project is compared by its team: name the team, so ttt (3.21.1) always has a target to check.
+	if (plan.source === "linear" && share.flag === "--share-project" && !params.team) {
+		throw new TeamWorkRefusal("setup: sharing the project settings of a Linear setup needs team (the team's key or id), shown in the confirmation so ttt can check it against project.toon; nothing ran.");
+	}
 	// Sharing a Linear or Trello project can turn into ttt's personal init if project.toon appears before the
 	// run (another clone, a pull): the same version gate as personal-only setup, decided here, not by the file.
 	if ((plan.source === "linear" || plan.source === "trello") && (personalOnly || share.flag === "--share-project") && !atLeast(version, PERSONAL_TEAM_TTT)) {
@@ -632,6 +638,9 @@ export async function setup(raw: TeamWorkParams, deps: SetupDeps): Promise<Actio
 		return { text: `The user did not confirm; nothing ran. Ask which option to change, then call setup again.\n\n${message}`, details: { ...base, ran: false } };
 	}
 
+	if (!sameSnapshot(snapshot, snapshotShared(sharedFile))) {
+		throw new TeamWorkRefusal(`setup: the shared project settings changed while you were confirming; run setup again. ${sharedFile} appeared, changed, or went away; nothing ran.`);
+	}
 	const run = await ttt.ok(plan.argv, "ttt init");
 	const result = plan.json ? parseInitJson(run.stdout) : undefined;
 	const reported = Object.values(result?.labels ?? {}).filter((l): l is { name: string; action: string } => typeof l?.name === "string" && typeof l?.action === "string");

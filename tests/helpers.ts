@@ -154,6 +154,8 @@ export interface UiSetup {
 	hasUI?: boolean;
 	answer?: boolean;
 	cwd?: string;
+	/** Runs while the confirmation is open, between planning and running: to change files under setup's feet. */
+	duringConfirm?: () => void;
 }
 
 /** Loads the extension against a minimal pi that records what it registers. */
@@ -206,6 +208,7 @@ export function loadPi(env: NodeJS.ProcessEnv, extension = createTeamWork({ env 
 				ui: {
 					confirm: async (title: string, message: string) => {
 						confirms.push({ title, message });
+						ui.duringConfirm?.();
 						return ui.answer ?? false;
 					},
 					notify: () => {},

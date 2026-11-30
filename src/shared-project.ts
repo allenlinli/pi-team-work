@@ -5,6 +5,7 @@
  * argument, and personal setup never changes it.
  */
 
+import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { decode } from "@toon-format/toon";
 import { type KnownSource, knownSource } from "./sanitize.ts";
@@ -44,17 +45,46 @@ function invalid(file: string, what: string): TeamWorkRefusal {
 	return new TeamWorkRefusal(`setup: ${file} is not valid (${what}); ttt refuses it too. Ask whoever shared it to fix it; nothing ran.`);
 }
 
-/** Reads and validates `project.toon`; a refusal for anything ttt would not accept either. */
-export function readSharedProject(file: string): SharedProject {
-	let text: string;
+/**
+ * One reading of `project.toon`: whether it exists and a hash of what it
+ * holds. setup decides from one snapshot and compares a second one just
+ * before ttt runs, so a file that appears, changes, or goes meanwhile stops
+ * the run.
+ */
+export interface SharedSnapshot {
+	exists: boolean;
+	/** sha256 of the bytes, or of the file's kind and size when it is not a small regular file. */
+	hash?: string;
+	/** The text, when it is a regular file under 128 KiB. */
+	text?: string;
+}
+
+export function snapshotShared(file: string): SharedSnapshot {
+	let stat: ReturnType<typeof lstatSync>;
 	try {
-		const stat = lstatSync(file);
-		if (!stat.isFile() || stat.size > MAX_BYTES) throw invalid(file, "not a regular file under 128 KiB");
-		text = readFileSync(file, "utf8");
+		stat = lstatSync(file);
 	} catch (error) {
-		if (error instanceof TeamWorkRefusal) throw error;
-		throw invalid(file, "unreadable");
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { exists: false };
+		return { exists: true, hash: `unreadable:${(error as NodeJS.ErrnoException).code ?? "?"}` };
 	}
+	if (!stat.isFile() || stat.size > MAX_BYTES) return { exists: true, hash: `irregular:${stat.mode}:${stat.size}` };
+	try {
+		const bytes = readFileSync(file);
+		return { exists: true, hash: createHash("sha256").update(bytes).digest("hex"), text: bytes.toString("utf8") };
+	} catch (error) {
+		return { exists: true, hash: `unreadable:${(error as NodeJS.ErrnoException).code ?? "?"}` };
+	}
+}
+
+export function sameSnapshot(a: SharedSnapshot, b: SharedSnapshot): boolean {
+	return a.exists === b.exists && a.hash === b.hash;
+}
+
+/** Validates the snapshot's `project.toon`; a refusal for anything ttt would not accept either. */
+export function parseSharedProject(snapshot: SharedSnapshot, file: string): SharedProject {
+	if (!snapshot.exists) throw invalid(file, "missing");
+	const text = snapshot.text;
+	if (text === undefined) throw invalid(file, "not a readable regular file under 128 KiB");
 	let doc: unknown;
 	try {
 		doc = decode(text);
