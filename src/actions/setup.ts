@@ -234,6 +234,7 @@ function parseResolved(stdout: string): TrelloResolved | undefined {
  * Trello: the board and member the user named are resolved first with ttt's
  * read-only `init --resolve --json`, so the confirmation shows their ids and a
  * name that matches nothing is refused instead of falling back to the first.
+ * init then selects the confirmed ids with `--team-id=`/`--user-id=`.
  */
 async function planTrello(params: TeamWorkParams, vars: NodeJS.ProcessEnv, ttt: Ttt, initHelp: string): Promise<Plan> {
 	if (params.labels || params.createLabels) throw new TeamWorkRefusal("setup: labels and createLabels are for GitHub and GitLab, not trello.");
@@ -241,22 +242,24 @@ async function planTrello(params: TeamWorkParams, vars: NodeJS.ProcessEnv, ttt: 
 	if (!params.team?.trim() || !params.user?.trim()) {
 		throw new TeamWorkRefusal("setup of Trello needs team (the board) and user (the member), as the user named them: ttt would otherwise pick the first. Nothing ran.");
 	}
-	checkArg("team", params.team);
-	checkArg("user", params.user);
 	if (!vars.TRELLO_API_KEY?.trim() || !vars.TRELLO_TOKEN?.trim()) {
 		throw new TeamWorkRefusal(
 			"setup of Trello reads TRELLO_API_KEY and TRELLO_TOKEN from pi's environment, and at least one is not set. Have the user store them with your secret tool, never in a tool argument, then restart pi and call setup again. Nothing ran.",
 		);
 	}
-	if (!initHelp.includes("--resolve")) throw needs320("Setting up Trello (ttt init --resolve, which checks the board and member before writing)");
-	const resolve = await ttt.run(["init", "--source", "trello", "--team", params.team, "--user", params.user, "--resolve", "--json"]);
+	if (!["--resolve", "--team-id", "--user-id"].every((flag) => initHelp.includes(flag))) {
+		throw needs320("Setting up Trello (ttt init --resolve, --team-id, and --user-id, which check the board and member and select them by id)");
+	}
+	// The `=` form, so a value can never be read as another flag.
+	const resolve = await ttt.run(["init", "--source", "trello", `--team=${params.team}`, `--user=${params.user}`, "--resolve", "--json"]);
 	if (resolve.code !== 0) throw new TeamWorkRefusal(`ttt could not resolve the Trello board or member; nothing ran: ${outputOf(resolve)}`);
 	const found = parseResolved(resolve.stdout);
 	if (!found) throw new TeamWorkRefusal("ttt init --resolve --json printed no board and member this package can read; nothing ran.");
 	const { board, member } = found;
 	return {
 		source: "trello",
-		argv: ["init", "--source", "trello", "-y", "--team", board.name, "--user", member.username],
+		// The confirmed ids, matched exactly by ttt: a board renamed meanwhile, or named like a flag, cannot change the choice.
+		argv: ["init", "--source", "trello", "-y", `--team-id=${board.id}`, `--user-id=${member.id}`],
 		summary: [
 			"Source: trello",
 			`Board: ${board.name} (id ${board.id})`,
