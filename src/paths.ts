@@ -7,9 +7,10 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { compareVersions, type Runner } from "./ttt.ts";
 
 export const PATHS_TTT = "3.21.0";
@@ -106,8 +107,8 @@ export function binaryIdentity(vars: NodeJS.ProcessEnv): string {
 function configHome(vars: NodeJS.ProcessEnv, cwd: string): string {
 	if (vars.TTT_CONFIG_HOME) return resolve(cwd, vars.TTT_CONFIG_HOME);
 	const home = vars.HOME?.trim() || homedir();
-	if (process.platform === "win32") return join(vars.APPDATA || join(home, "AppData", "Roaming"), "ttt");
-	return join(vars.XDG_CONFIG_HOME || join(home, ".config"), "ttt");
+	if (process.platform === "win32") return resolve(cwd, vars.APPDATA || join(home, "AppData", "Roaming"), "ttt");
+	return resolve(cwd, vars.XDG_CONFIG_HOME || join(home, ".config"), "ttt");
 }
 
 const real = (path: string) => {
@@ -125,16 +126,56 @@ export interface CacheProject {
 	key: string;
 }
 
+/** `git worktree list` answers, kept per main checkout and worktree: one git run each per session. */
+const registrations = new Map<string, boolean>();
+
+function registered(main: string, identity: string): boolean {
+	const key = `${main}\0${identity}`;
+	let known = registrations.get(key);
+	if (known === undefined) {
+		try {
+			const listed = execFileSync("git", ["-C", main, "worktree", "list", "--porcelain", "-z"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3_000 }).split("\0");
+			known = listed.includes(`worktree ${identity}`) && listed.includes(`worktree ${main}`);
+		} catch {
+			known = false;
+		}
+		registrations.set(key, known);
+	}
+	return known;
+}
+
 /**
- * Where ttt 3.21 would keep this workspace's personal files, worked out as
- * its personal-paths.ts does (the main checkout of a verified worktree, else
- * the folder holding the workspace). Used only to notice a layout change
- * while ttt reports the legacy layout, which does not name that folder.
+ * ttt's personal-paths.ts projectKey, step for step: the folder holding the
+ * workspace (the workspace itself unless it is named `.ttt`), or the main
+ * checkout when that folder is a linked worktree registered both ways and
+ * listed by `git worktree list`.
  */
-function expectedPersonalDir(vars: NodeJS.ProcessEnv, cwd: string, dir: string, project: CacheProject): string {
-	const root = real(dirname(dir));
-	const key = root === project.checkout ? project.key : root;
-	return join(configHome(vars, cwd), "projects", createHash("sha256").update(key).digest("hex"));
+function tttProjectKey(base: string): string {
+	const root = basename(base) === ".ttt" ? dirname(base) : base;
+	const identity = real(root);
+	const dot = join(identity, ".git");
+	try {
+		const link = readFileSync(dot, "utf8").trim();
+		if (!link.startsWith("gitdir: ")) return identity;
+		const dir = realpathSync(resolve(identity, link.slice(8)));
+		if (basename(dirname(dir)) !== "worktrees") return identity;
+		const common = realpathSync(resolve(dir, readFileSync(join(dir, "commondir"), "utf8").trim()));
+		if (realpathSync(resolve(dir, readFileSync(join(dir, "gitdir"), "utf8").trim())) !== realpathSync(dot) || dirname(dirname(dir)) !== common || basename(common) !== ".git") return identity;
+		const main = dirname(common);
+		if (registered(main, identity)) return main;
+	} catch {
+		// Not a registered linked checkout.
+	}
+	return identity;
+}
+
+/**
+ * Where ttt 3.21 would keep this workspace's personal files, as its
+ * personal-paths.ts computes it. Used only to notice a layout change while
+ * ttt reports the legacy layout, which does not name that folder.
+ */
+function expectedPersonalDir(vars: NodeJS.ProcessEnv, cwd: string, dir: string): string {
+	return join(configHome(vars, cwd), "projects", createHash("sha256").update(tttProjectKey(dir)).digest("hex"));
 }
 
 /** Which layout-deciding files exist: in `.ttt` and in each personal folder. */
@@ -171,7 +212,7 @@ export function createPathsCache(runner: Runner): PathsCache {
 		clear: () => entries.clear(),
 		async lookup(vars, cwd, project, dir) {
 			const key = JSON.stringify([dir, project.checkout, project.key, binaryIdentity(vars), vars.TOON_DIR, vars.TTT_CONFIG_HOME, vars.XDG_CONFIG_HOME, vars.APPDATA, vars.HOME]);
-			const expected = expectedPersonalDir(vars, cwd, dir, project);
+			const expected = expectedPersonalDir(vars, cwd, dir);
 			const personal = (paths: TttPaths | undefined) => [...new Set([expected, ...(paths && dirname(paths.config) !== dir ? [dirname(paths.config)] : [])])];
 			const entry = entries.get(cwd);
 			if (entry?.key === key) {
