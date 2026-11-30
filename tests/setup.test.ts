@@ -247,7 +247,7 @@ test("setup of GitLab maps the project, token auth, and the canceled label", asy
 		{ match: ["init", "--help"], stdout: INIT_HELP_320 },
 		{ match: ["glab", "label", "list"], stdout: JSON.stringify([{ name: "Doing" }, { name: "Review" }, { name: "Won't do" }]) },
 		{ match: ["init"], stdout: "{}" },
-	]);
+	], { GITLAB_TOKEN: "glpat-test-only" });
 	const repo = githubClone("https://gitlab.com/group/sub/mp.git");
 	await pi.call(
 		{
@@ -497,4 +497,44 @@ test("a Trello board or member named like a flag still runs init by id", async (
 	const repo = gitRepo();
 	await pi.call({ action: "setup", source: "trello", team: "b1", user: "x" }, { cwd: repo.work, answer: true });
 	assert.deepEqual(initCalls(fake.work()).at(-1), ["init", "--source", "trello", "-y", "--team-id=b1", "--user-id=-m1"]);
+});
+
+// ---- F004 (round 3): tokenEnv is one of the variables actually set, and never a credential's value
+
+test("setup refuses a well-formed tokenEnv that no variable in pi's environment holds, without echoing it", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }], { GH_TOKEN: "ghp_value" });
+	const repo = githubClone();
+	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: "ABC123DEF456XYZ" }, { cwd: repo.work }), (error: Error) => {
+		assert.match(error.message, /tokenEnv must be one of the variables set in pi's environment/);
+		assert.match(error.message, /GH_TOKEN/);
+		assert.ok(!error.message.includes("ABC123DEF456XYZ"));
+		return true;
+	});
+	assert.deepEqual(fake.work().filter((argv) => argv[0] === "gh"), []);
+});
+
+test("setup refuses a tokenEnv equal to a set credential's value, naming neither the value nor the input", async () => {
+	const secret = "ABCDEF0123456789TOKENVALUE";
+	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }], { CI_DEPLOY_TOKEN: secret });
+	const repo = githubClone();
+	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: secret }, { cwd: repo.work }), (error: Error) => {
+		assert.match(error.message, /is the value of a credential variable/);
+		assert.ok(!error.message.includes(secret));
+		return true;
+	});
+	assert.equal(pi.confirms.length, 0);
+});
+
+test("setup accepts a tokenEnv picked from the variables set", async () => {
+	const { fake, pi } = setupPi(
+		[{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }, { match: ["init"], stdout: "{}" }],
+		{ WORK_GH_TOKEN: "ghp_value" },
+	);
+	const repo = githubClone();
+	await pi.call(
+		{ action: "setup", source: "github", auth: "token", tokenEnv: "WORK_GH_TOKEN", labels: { inProgress: { name: "status: doing" }, inReview: { name: "type: feature" } } },
+		{ cwd: repo.work, answer: true },
+	);
+	assert.ok(initCalls(fake.work())[0]?.includes("WORK_GH_TOKEN"));
+	assert.ok(!JSON.stringify(fake.work()).includes("ghp_value"));
 });

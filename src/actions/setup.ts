@@ -10,6 +10,7 @@
  * carries a token value. decline and forget only edit the decision record.
  */
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { readDecision, today, writeDecision } from "../decisions.ts";
@@ -46,6 +47,39 @@ export function tokenEnvChoices(vars: NodeJS.ProcessEnv, source: "github" | "git
 		.filter((name) => /TOKEN|_PAT$|_PAT_/.test(name) && !known.includes(name) && !other.includes(name) && isSet(name))
 		.sort();
 	return [...known, ...rest];
+}
+
+/** Variables whose names say they hold a credential. */
+const CREDENTIAL_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|PASS$|_PAT$|_PAT_|KEY|AUTH|CRED/i;
+
+function digest(value: string): Buffer {
+	return createHash("sha256").update(value).digest();
+}
+
+/** Whether `value` equals a set credential variable's value, compared by digest so neither is printed or kept. */
+function isCredentialValue(value: string, vars: NodeJS.ProcessEnv): boolean {
+	const probe = digest(value);
+	return Object.entries(vars).some(([name, held]) => CREDENTIAL_NAME.test(name) && typeof held === "string" && held !== "" && timingSafeEqual(digest(held), probe));
+}
+
+/**
+ * tokenEnv must be the name of a variable set in pi's environment, pass ttt's
+ * name rule, and not be any credential's value. A refusal never repeats the
+ * input: it may be a pasted token.
+ */
+function checkTokenEnv(tokenEnv: string, vars: NodeJS.ProcessEnv, source: "github" | "gitlab"): void {
+	const choices = choicesLine(tokenEnvChoices(vars, source));
+	if (isCredentialValue(tokenEnv, vars)) {
+		throw new TeamWorkRefusal(`setup: the tokenEnv given is the value of a credential variable, not a variable's name; it is not shown. Pick a name instead. ${choices} Nothing ran.`);
+	}
+	if (!isTokenEnvName(tokenEnv)) {
+		throw new TeamWorkRefusal(
+			`setup: tokenEnv must name an environment variable (UPPER_CASE, like ${KNOWN_TOKEN_VARS[source][0]}), never hold a token; the value given is not shown. ${choices} Nothing ran.`,
+		);
+	}
+	if (!vars[tokenEnv]?.trim()) {
+		throw new TeamWorkRefusal(`setup: tokenEnv must be one of the variables set in pi's environment; the name given is not set, and is not shown. ${choices} Nothing ran.`);
+	}
 }
 
 function choicesLine(choices: string[]): string {
@@ -135,12 +169,7 @@ async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, ini
 	const { target, host } = forgeTarget(params, project);
 	const roles = FORGE_ROLES[source];
 	const auth = params.auth ?? "cli";
-	if (params.tokenEnv !== undefined && !isTokenEnvName(params.tokenEnv)) {
-		// The value is never repeated: it may be a pasted token.
-		throw new TeamWorkRefusal(
-			`setup: tokenEnv must name an environment variable (UPPER_CASE, like ${KNOWN_TOKEN_VARS[source][0]}), never hold a token; the value given is not shown. ${choicesLine(tokenEnvChoices(vars, source))} Nothing ran.`,
-		);
-	}
+	if (params.tokenEnv !== undefined) checkTokenEnv(params.tokenEnv, vars, source);
 	if (params.tokenEnv && auth !== "token") throw new TeamWorkRefusal("setup: tokenEnv goes with auth: token.");
 	const chosen = params.labels ?? {};
 	const existing = await readForgeLabels(ttt, source, host, target);
