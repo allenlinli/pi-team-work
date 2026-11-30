@@ -14,6 +14,47 @@ pi install npm:pi-team-work
 
 It works with every source ttt supports: GitHub and GitLab issues, Linear, Trello, and ttt's local board.
 Run pi in a folder that holds a ttt workspace (`ttt init`), inside a clone of the ticket's repository. Run `ttt sync` after `ttt init` so the workspace has cycle data before the first claim.
+Creating labels at setup and the `labels` action need ttt 3.20.0 or later; everything else works with 3.18.0.
+
+## Setting up a project
+
+You don't have to run `ttt init` yourself.
+In a project with no ttt workspace and no recorded decision, the agent asks you once, with its question tool, whether you want ticket tracking:
+
+- an external tracker: GitHub or GitLab issues of this repo's remote, Linear, or Trello;
+- a local ttt board, the suggested minimum even when you work alone: no account, and the tickets stay in `.ttt/local`;
+- no.
+
+Your answer is stored, and no later session asks again.
+The record is kept per project in `~/.pi/agent/team-work/projects.json` (under `$PI_CODING_AGENT_DIR` when that is set). The file is mode 0600, outside the repository, so a "no" leaves nothing in your repo.
+Worktrees and subfolders of a clone share the main checkout's decision.
+A folder that already holds a valid `.ttt/` counts as set up, with or without a record.
+To change your mind, run setup again, or call `forget` to clear the decision.
+
+Setup runs `ttt init` non-interactively in the checkout's top folder.
+Before it runs, a dialog shows you every option: source, repo, user, labels, and auth mode.
+It runs only if you confirm. Without a UI, you get the preview and nothing runs.
+No argument ever holds a token: token auth takes the name of the variable, and Linear and Trello keys come from the environment.
+After `ttt init`, setup checks that git ignores `.ttt/`.
+
+On GitHub and GitLab, claim and review need an In Progress label and an In Review label.
+The first setup call runs nothing. It lists the repo's existing labels, and the agent proposes new names, and colors if useful, that match how the repo already names its labels, such as `status: in progress` next to `type: bug`.
+For each status, you choose to bind an existing label or create the proposed one, and you can edit its name.
+Creating labels goes through `ttt init --create-labels`; the package never creates a label itself.
+
+## The status line
+
+Before each run, the system prompt gets one ttt status line, which also shows in pi's footer:
+
+```text
+ttt: github wayne930242/skald · you: wayne930242 · in progress: 2 (SKALD-29, SKALD-30) · labels ok
+ttt: local board MP · you: weihung · in progress: none
+ttt: not set up (declined 2026-11-30)
+ttt: undecided
+```
+
+The line is built from the local `.ttt/` files and the decision record alone, with no network call and no ttt run. pi updates the prompt only when the line changes.
+Subagents get no status line and are never asked. Non-interactive runs get the line but never the question.
 
 ## Actions
 
@@ -23,6 +64,10 @@ Run pi in a folder that holds a ttt workspace (`ttt init`), inside a clone of th
 | `handoff` | Has ttt build and verify the handoff comment, shows it to you, and posts it when you confirm. | Posts without your yes. Without a UI it returns the preview and posts nothing. |
 | `pickup` | Reads the latest handoff, fetches its branch, and says whether the handoff's head and reviewed head are still `origin/<branch>`, or how many commits came after. | Claims, comments, or writes to the tracker. |
 | `close` | A ticket in a local work order closes with `ttt order close --merged <sha>`, only from the copy that writes the order. A standalone ticket closes with `ttt done -m <message>`. | Closes an order's ticket from a copy that handed the order off. |
+| `setup` | Sets the project up for the source you chose with `ttt init`, after you confirm the options, and records the decision. On a forge, the first call lists the repo's labels for you to bind or create. | Runs without your yes, creates labels itself, or takes a token value. |
+| `decline` | Records that this project wants no ticket tracking. | Removes an existing `.ttt`. |
+| `forget` | Clears the project's decision, so the next session asks again. | Touches `.ttt`. |
+| `labels` | Lists the workspace's forge labels, or creates, edits, or binds one (`ttt label`). | Writes without your yes. |
 
 When creating a todo from `start`, pass the seed’s `metadata` unchanged to `todo create`. `metadata.ticket` marks a ticket-bound todo and holds the exact ID returned by ttt. If ttt identifies the tracker, `metadata.ticketSource` names it. The subject is for display; its format is not a contract.
 
@@ -67,15 +112,16 @@ The next session trusts a handoff block only when its comment's author is the bl
 
 ## Safety by construction
 
-- The package registers one tool and no event handler, so a todo replay, a compaction, or a session event cannot post anything.
-- `handoff` is the only action that writes a comment, and only after `ctx.ui.confirm` returned yes in the same call.
-- Every tracker read and write goes through ttt; the package calls no GitHub, GitLab, Linear, or Trello API. Its only other command is `git fetch` of one branch in `pickup`.
+- The package registers one tool and one event handler, `before_agent_start`. The handler reads local files and git, and never runs ttt or writes anything, so a todo replay, a compaction, or a session event cannot post anything.
+- `handoff` is the only action that writes a comment, and only after `ctx.ui.confirm` returned yes in the same call. `setup` and the `labels` writes also run only after a yes in the same call.
+- Every tracker write goes through ttt; the package calls no GitHub, GitLab, Linear, or Trello API. Its other commands only read: `git fetch` of one branch in `pickup`, and `gh label list` or `glab label list` when setup shows a repo's labels before any workspace exists.
 - It needs neither the sb subagent host nor any `PI_SUBAGENT_*` variable.
 - Each session checks `ttt capabilities --toon` once per workspace and refuses an older ttt, naming the version it needs and the upgrade command.
 
 ## Settings
 
 - `TTT_BIN`: the ttt binary to run; default `ttt` on `PATH`.
+- `PI_CODING_AGENT_DIR`: where the decision record lives (`team-work/projects.json`); default `~/.pi/agent`.
 
 The `team-work` skill that ships with the package tells the agent when to use each action, what evidence a handoff may hold, and what to do on each refusal.
 

@@ -1,6 +1,6 @@
 ---
 name: team-work
-description: Use when starting, handing off, picking up, or closing a tracker ticket (a GitHub or GitLab issue, a Linear or Trello card, a local ttt board ticket) that another session or machine may continue, or when the user asks to leave a ticket ready for someone else or to resume work from one.
+description: Use when starting, handing off, picking up, or closing a tracker ticket (a GitHub or GitLab issue, a Linear or Trello card, a local ttt board ticket) that another session or machine may continue, when the user asks to leave a ticket ready for someone else or to resume work from one, or when a project's ticket tracking is undecided or needs setting up or its labels changed.
 ---
 
 # Team Work
@@ -11,7 +11,7 @@ A fresh session on another machine can finish the work from the ticket alone, wi
 Run it in the folder that holds the ttt workspace (`.ttt`), inside a clone of the ticket's repository.
 It needs ttt 3.18.0 or later; every action checks first and refuses on an older ttt with the upgrade command.
 
-## The four actions
+## The four ticket actions
 
 1. **`start`**: reads the ticket at its source with its latest handoff, then claims it with `ttt claim`. Pass `order: "auto"` (with `project` when needed) or an order id when the ticket rides a train batch. The result carries a todo seed: add it with your todo tool and replace the anchor placeholder with the check that proves the ticket done. `start` writes no todo itself.
 2. **`pickup`**: read-only. Before starting a ticket someone else worked on, read its latest handoff and whether its `head` and `reviewedHead` are still `origin/<branch>`. When commits came after the reviewed head, the review no longer covers the branch: review again before merging. Pickup claims nothing; run `start` to claim.
@@ -19,6 +19,23 @@ It needs ttt 3.18.0 or later; every action checks first and refuses on an older 
 4. **`close`**: after the work merged. See the closer rule below.
 
 The usual order: `pickup` (when there is a handoff), `start`, work, then `handoff` or `close`.
+
+## Setting a project up
+
+The prompt carries one `ttt:` status line. `ttt: undecided` means nobody chose yet; the setup instruction then tells you to ask the user once.
+
+1. Ask with your question tool, once: an external tracker (GitHub or GitLab issues of this repo, Linear, Trello), a local ttt board (recommend it as the minimum, even solo), or no. If they dismiss the question, do not ask again this session.
+2. **No**: `team_work action=decline`. No session asks again; `action=forget` clears it.
+3. **Local board**: `team_work action=setup source=local` (optionally `team` for the ticket key, `user`).
+4. **GitHub or GitLab**: call `setup source=github` (or `gitlab`, with `repo` when origin is not that repo). It runs nothing and returns the repo's labels and proposed names. Propose In Progress and In Review names (GitLab: optionally Canceled), and colors if useful, in the existing labels' style; show them beside the existing labels; for each status let the user bind an existing label or create the proposed one, and edit names. Then call setup again with `labels: { inProgress: { name, color?, description? }, inReview: {...} }` and `createLabels: true` when any is new. Confirm the user (default: the authenticated login) and auth (`cli` default, or `token` with `tokenEnv` naming the variable).
+5. **Linear or Trello**: the key must already be in pi's environment (`LINEAR_API_KEY`; `TRELLO_API_KEY` and `TRELLO_TOKEN`). If setup refuses for a missing key, have the user store it with your secret tool, never in a tool argument.
+6. setup shows the user every ttt init option in a dialog and runs only on yes. After it, run `ttt sync` before the first claim (forges, Linear, Trello).
+
+Never pass a token value in any argument. Creating labels needs ttt 3.20.0; on an older ttt setup refuses with the upgrade command. Do not create labels with gh or glab instead.
+
+## Labels later
+
+`team_work action=labels`: `op: list` reads the workspace's labels; `op: create` (`name`, `color`, `description`), `op: edit` (`name` plus `newName`, `color`, or `description`), and `op: bind` (`role`: in-progress, in-review, or canceled, plus `name`) run only after the user confirms the exact `ttt label` command. The status line shows `labels missing: …` until both forge statuses are bound.
 
 ## Evidence rules
 
@@ -37,10 +54,11 @@ The usual order: `pickup` (when there is a handoff), `start`, work, then `handof
 ## Refusals
 
 - **The claim is refused** (another user holds the ticket In Progress, or the claim was contested): stop and tell the user who holds it. The ticket stays theirs until they release it; a retry, or a claim under another id form, is the same claim.
-- **Claim or review is refused for missing labels** (a GitHub or GitLab repo without the In Progress or In Review label mapped): the message names the config key. Ask the user to name an existing label, or to create one; labels are the user's, and ttt creates none.
+- **Claim or review is refused for missing labels** (a GitHub or GitLab repo without the In Progress or In Review label mapped): the message names the config key. List the labels with `action=labels op=list`, propose a name in their style, and let the user bind an existing one (`op=bind`) or create one (`op=create`, then `op=bind`); every write waits for their confirmation.
 - **ttt is too old or missing**: give the user the upgrade command from the message (`npm i -g team-toon-tack@^3.18.0`) through your command hand-over tool, then try again.
 - **No cycle data found**: run `ttt sync` after `ttt init`, before the first claim. `start` does not sync the workspace.
-- **No ttt workspace**: the folder has no `.ttt`. Ask the user which source to set up; `ttt init --help` lists the flags.
+- **No ttt workspace**: the folder has no `.ttt`. If the status line says undecided, ask as in [Setting a project up](#setting-a-project-up); if it says declined, tell the user ticket tracking is off here and offer `setup`.
+- **setup or labels needs ttt ≥3.20.0**: give the user the upgrade command from the message through your command hand-over tool, then call again.
 - **A handoff value fails verification**: fix the cause (push the branch, use the sha origin holds, drop a test run on another branch) and call `handoff` again. A value changed only to pass the check would mislead the next session.
 - **`close` refuses for a work order**: this copy does not write the order. Hand the merge commit to the order's writer, who closes the ticket with the rest of the batch.
 

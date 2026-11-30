@@ -14,6 +14,47 @@ pi install npm:pi-team-work
 
 ttt 支援的來源都能用：GitHub 與 GitLab issue、Linear、Trello，以及 ttt 的本機看板。
 在有 ttt 工作區（`ttt init`）的資料夾裡、工單所屬 repository 的 clone 中執行 pi。`ttt init` 後請執行 `ttt sync`，讓工作區在第一次認領工單前取得週期資料。
+設定時建立標籤，以及 `labels` 動作，需要 ttt 3.20.0 以上；其餘功能 3.18.0 就能用。
+
+## 替專案設定工單管理
+
+不必自己跑 `ttt init`。
+在沒有 ttt 工作區、也還沒記錄過決定的專案裡，agent 會用它的提問工具問你一次，要不要管工單：
+
+- 外部工單系統：這個 repo 遠端的 GitHub 或 GitLab issue、Linear，或 Trello；
+- ttt 的本機看板，即使一個人開發也建議至少用這個：不用帳號，工單留在 `.ttt/local`；
+- 不要。
+
+你的回答會記下來，之後的 session 不會再問。
+每個專案一筆紀錄，存在 `~/.pi/agent/team-work/projects.json`（有設 `$PI_CODING_AGENT_DIR` 時就在那底下）。檔案權限 0600，放在 repository 之外，所以回答「不要」不會在 repo 裡留下任何東西。
+同一份 clone 的 worktree 和子資料夾，共用主 checkout 的決定。
+資料夾裡已經有有效的 `.ttt/`，不論有沒有紀錄，都算已設定。
+想改變主意，就再跑一次 setup，或用 `forget` 清掉這筆決定。
+
+setup 在 checkout 的最上層資料夾以非互動模式執行 `ttt init`。
+執行前會跳出對話框，列出每一個選項：來源、repo、使用者、標籤和驗證方式。
+你確認了才執行。沒有 UI 時只回傳預覽，什麼都不跑。
+參數裡從不放 token：token 驗證只傳變數名稱，Linear 和 Trello 的金鑰從環境變數讀。
+`ttt init` 之後，setup 會檢查 git 是否忽略 `.ttt/`。
+
+在 GitHub 和 GitLab 上，認領和送審需要 In Progress 與 In Review 兩個標籤。
+第一次呼叫 setup 什麼都不跑，只列出 repo 現有的標籤。agent 會照 repo 原本的命名方式提議新名稱，必要時附上顏色，例如在 `type: bug` 旁邊提議 `status: in progress`。
+每個狀態由你決定要綁定現有標籤，還是建立提議的新標籤，名稱也可以改。
+建立標籤透過 `ttt init --create-labels`；套件自己從不建立標籤。
+
+## 狀態列
+
+每次執行前，系統提示詞會帶上一行 ttt 狀態，pi 的頁尾也會顯示同一行：
+
+```text
+ttt: github wayne930242/skald · you: wayne930242 · in progress: 2 (SKALD-29, SKALD-30) · labels ok
+ttt: local board MP · you: weihung · in progress: none
+ttt: not set up (declined 2026-11-30)
+ttt: undecided
+```
+
+這一行只從本機的 `.ttt/` 檔案和決定紀錄組出來，不連網路，也不執行 ttt。內容變了，pi 才更新提示詞。
+subagent 不會拿到狀態列，也從不被問。非互動執行會拿到狀態列，但從不被問。
 
 ## 動作
 
@@ -23,6 +64,10 @@ ttt 支援的來源都能用：GitHub 與 GitLab issue、Linear、Trello，以�
 | `handoff` | 讓 ttt 組出並查核交接留言，給你看，你確認後才貼出。 | 沒有你的同意就貼出。沒有 UI 時只回傳預覽，什麼都不貼。 |
 | `pickup` | 讀取最新一則交接，fetch 它的分支，說明交接裡的 head 和審查過的 head 是否仍是 `origin/<branch>`，或之後多了幾個 commit。 | 認領、留言或寫入工單系統。 |
 | `close` | 本機工作單裡的工單用 `ttt order close --merged <sha>` 關閉，而且只能從負責寫這張工作單的那一份執行。獨立工單用 `ttt done -m <message>` 關閉。 | 從已經把工作單交出去的那一份關閉工作單裡的工單。 |
+| `setup` | 你確認選項後，用 `ttt init` 替專案設定你選的來源，並記下決定。在 GitHub、GitLab 上，第一次呼叫會列出 repo 的標籤，讓你綁定或建立。 | 沒有你的同意就執行、自己建立標籤，或接收 token 值。 |
+| `decline` | 記下這個專案不要工單管理。 | 刪除已經存在的 `.ttt`。 |
+| `forget` | 清掉這個專案的決定，下一個 session 會再問。 | 動到 `.ttt`。 |
+| `labels` | 列出工作區在 GitHub 或 GitLab 上的標籤，或建立、修改、綁定一個標籤（`ttt label`）。 | 沒有你的同意就寫入。 |
 
 用 `start` 的結果建立 todo 時，把種子裡的 `metadata` 原樣傳給 `todo create`。有 `metadata.ticket` 就表示這筆 todo 綁定工單，值是 ttt 回傳的工單編號。若 ttt 提供追蹤系統名稱，會一併寫入 `metadata.ticketSource`。標題只供閱讀，工具不應依賴它的格式。
 
@@ -67,15 +112,16 @@ agent 在工單完成前停下時，會帶著這個 session 查證過的東西�
 
 ## 從結構上防呆
 
-- 套件只註冊一個工具，不註冊任何事件處理器，所以 todo 重播、壓縮或 session 事件都貼不出任何東西。
-- 只有 `handoff` 會寫留言，而且必須在同一次呼叫裡 `ctx.ui.confirm` 回傳同意之後。
-- 所有工單讀寫都經過 ttt；套件不呼叫 GitHub、GitLab、Linear 或 Trello 的 API。它唯一另外執行的指令，是 `pickup` 對單一分支做 `git fetch`。
+- 套件只註冊一個工具和一個事件處理器 `before_agent_start`。這個處理器只讀本機檔案和 git，從不執行 ttt，也不寫任何東西，所以 todo 重播、壓縮或 session 事件都貼不出任何東西。
+- 只有 `handoff` 會寫留言，而且必須在同一次呼叫裡 `ctx.ui.confirm` 回傳同意之後。`setup` 和 `labels` 的寫入，同樣要在同一次呼叫裡得到同意才執行。
+- 所有工單寫入都經過 ttt；套件不呼叫 GitHub、GitLab、Linear 或 Trello 的 API。它另外執行的指令都只讀不寫：`pickup` 對單一分支做 `git fetch`，以及工作區還不存在時，setup 為了列出 repo 的標籤而跑的 `gh label list` 或 `glab label list`。
 - 不需要 sb subagent host，也不需要任何 `PI_SUBAGENT_*` 變數。
 - 每個 session 對每個工作區只檢查一次 `ttt capabilities --toon`，ttt 太舊就拒絕，並寫明需要的版本和升級指令。
 
 ## 設定
 
 - `TTT_BIN`：要執行的 ttt；預設是 `PATH` 上的 `ttt`。
+- `PI_CODING_AGENT_DIR`：決定紀錄（`team-work/projects.json`）放的地方；預設是 `~/.pi/agent`。
 
 套件附帶的 `team-work` skill 告訴 agent 每個動作什麼時候用、交接可以放哪些證據，以及每一種拒絕該怎麼處理。
 
