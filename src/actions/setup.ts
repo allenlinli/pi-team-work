@@ -7,15 +7,20 @@
  * labels runs nothing: it lists the repo's labels and proposes new names, so
  * the user can bind or create. Creating needs `ttt init --create-labels`
  * (ttt 3.20.0); this package never creates a label itself. No argument ever
- * carries a token value. decline and forget only edit the decision record.
+ * carries a token value. Where ttt keeps the files (the repo's `.ttt`, and
+ * from ttt 3.21 a personal folder in the user config dir) comes from
+ * `ttt config paths --json`; the share-project choice is shown and passed
+ * explicitly, keeping project settings local unless the user chose to share.
+ * decline and forget only edit the decision record.
  */
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { readDecision, today, writeDecision } from "../decisions.ts";
 import { candidates, type ExistingLabel, type LabelRole, normalizeColor, propose, readForgeLabels, ROLE_TITLES, sameLabel } from "../labels.ts";
 import type { SetupLabelParam, TeamWorkParams } from "../params.ts";
+import { legacyPaths, PATHS_TTT, parsePaths, type TttPaths } from "../paths.ts";
 import { type Project, workspaceDir } from "../project.ts";
 import { outputOf, TeamWorkRefusal, type Ttt, UPGRADE } from "../ttt.ts";
 import type { Confirmer } from "./handoff.ts";
@@ -356,14 +361,57 @@ function inside(checkout: string, dir: string): string | undefined {
 	return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : undefined;
 }
 
-async function gitignored(ttt: Ttt, project: Project, workspace: string): Promise<string> {
-	if (!project.git) return "Not a git repository: there is no .gitignore to check.";
-	const rel = inside(project.checkout, workspace);
-	if (!rel) return `The workspace ${workspace} is outside the checkout: there is no .gitignore to check.`;
-	const check = await ttt.exec("git", ["check-ignore", "-q", "--", `${rel}/config.toon`]);
-	return check.code === 0
-		? `${rel}/ is ignored by git.`
-		: `${rel}/ is NOT ignored by git: add \`${rel}/\` to .gitignore before committing, so the workspace (and any .env in it) stays out of the repository.`;
+/** Where ttt keeps this workspace's files; the legacy layout when this ttt cannot say. */
+async function filePaths(ttt: Ttt, workspace: string): Promise<TttPaths> {
+	const result = await ttt.run(["config", "paths", "--json"]);
+	return (result.code === 0 ? parsePaths(result.stdout) : undefined) ?? legacyPaths(workspace);
+}
+
+type Share = "yes" | "no" | "kept" | "unsupported";
+
+/** The share-project choice for the run: its flag, and the confirmation's line. */
+function shareChoice(params: TeamWorkParams, initHelp: string, paths: TttPaths): { share: Share; flag?: string; line?: string } {
+	if (!initHelp.includes("--share-project")) {
+		if (params.shareProject === true) {
+			throw new TeamWorkRefusal(`setup: sharing project settings (ttt init --share-project) needs ttt ≥${PATHS_TTT}; nothing ran. Upgrade: ${UPGRADE.replace(/@\^[\d.]+/, `@^${PATHS_TTT}`)}.`);
+		}
+		return { share: "unsupported" };
+	}
+	if (existsSync(paths.project)) {
+		if (params.shareProject === false) {
+			throw new TeamWorkRefusal(
+				`setup: this project is already shared (${paths.project} exists); ttt cannot unshare it. To stop sharing, untrack that file in git yourself, then call setup again; nothing ran.`,
+			);
+		}
+		return { share: "kept", line: "Share project settings: already shared (.ttt/project.toon exists)" };
+	}
+	return params.shareProject
+		? { share: "yes", flag: "--share-project", line: "Share project settings: yes (.ttt/project.toon can be committed; ttt never stages it)" }
+		: { share: "no", flag: "--no-share-project", line: "Share project settings: no (.ttt/project.toon is not written; pass shareProject: true to make it committable)" };
+}
+
+/**
+ * Every ttt file inside the checkout except project.toon must be ignored by
+ * git: personal settings, any .env, the cache, and the cycle. project.toon
+ * may be tracked when shared.
+ */
+async function gitignored(ttt: Ttt, project: Project, paths: TttPaths, share: Share): Promise<{ text: string; ok: boolean }> {
+	if (!project.git) return { text: "Not a git repository: there is no .gitignore to check.", ok: false };
+	const personal = (["config", "local", "env", "cache", "cycle"] as const).map((name) => paths[name]);
+	const checked = personal.map((path) => inside(project.checkout, path)).filter((rel): rel is string => rel !== undefined);
+	const outside = dirname(paths.config) !== dirname(paths.cycle) && !inside(project.checkout, paths.config);
+	const lines: string[] = [];
+	const missed: string[] = [];
+	for (const rel of checked) {
+		if ((await ttt.exec("git", ["check-ignore", "-q", "--", rel])).code !== 0) missed.push(rel);
+	}
+	const ignored = checked.filter((rel) => !missed.includes(rel));
+	if (ignored.length > 0) lines.push(`Ignored by git: ${ignored.join(", ")}.`);
+	if (missed.length > 0) lines.push(`NOT ignored by git: ${missed.join(", ")}. Add them to .gitignore before committing, so personal settings, any .env, and the cache stay out of the repository.`);
+	if (outside) lines.push(`Personal settings are outside the checkout (${dirname(paths.config)}).`);
+	if (share === "yes" || share === "kept") lines.push(".ttt/project.toon may be committed: it holds the shared project settings, no credentials.");
+	if (checked.length === 0 && !outside) lines.push("The workspace is outside the checkout: there is no .gitignore to check.");
+	return { text: lines.join(" "), ok: missed.length === 0 };
 }
 
 export interface SetupDeps {
@@ -400,7 +448,12 @@ export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<Ac
 	if (!("argv" in planned)) return planned;
 	const plan = planned;
 
-	const replaces = existsSync(join(workspace.dir, "config.toon"));
+	const paths = await filePaths(ttt, workspace.dir);
+	const share = shareChoice(params, initHelp, paths);
+	if (share.flag) plan.argv.push(share.flag);
+	const personal = dirname(paths.config) !== workspace.dir ? dirname(paths.config) : undefined;
+	// ttt init refuses to overwrite your config or local settings without --force, wherever they live.
+	const replaces = existsSync(paths.config) || existsSync(paths.local);
 	const where = [workspace.via === "folder" ? undefined : `from $${deps.workspaceVia ?? workspace.via}`, inside(project.checkout, workspace.dir) ? undefined : "outside the checkout"].filter(Boolean);
 	if (replaces) plan.argv.push("--force");
 	const commands = [plan.argv, ...plan.styleAfter.map((l) => labelEditArgv(l))].map((a) => `ttt ${shellLine(a)}`);
@@ -408,13 +461,24 @@ export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<Ac
 		`Set up ttt in ${project.checkout}:`,
 		"",
 		`Workspace: ${workspace.dir}${where.length > 0 ? ` (${where.join(", ")})` : ""}`,
+		...(personal ? [`Personal settings: ${personal} (${inside(project.checkout, personal) ? "inside the checkout" : "outside the checkout"})`] : []),
+		...(share.line ? [share.line] : []),
 		...plan.summary,
-		...(replaces ? [`This replaces the existing .ttt config${plan.source === "local" ? " (the local board's issues are kept)" : ""}.`] : []),
+		...(replaces ? [`This replaces the existing ttt config${plan.source === "local" ? " (the local board's issues are kept)" : ""}.`] : []),
 		"",
 		"Runs:",
 		...commands,
 	].join("\n");
-	const base = { action: "setup", source: plan.source, checkout: project.checkout, workspace: workspace.dir, argv: plan.argv, commands };
+	const base = {
+		action: "setup",
+		source: plan.source,
+		checkout: project.checkout,
+		workspace: workspace.dir,
+		...(personal ? { personal } : {}),
+		share: share.share,
+		argv: plan.argv,
+		commands,
+	};
 	if (!deps.ui.hasUI) {
 		return { text: `${message}\n\nNo UI to confirm in: nothing ran. Show this to the user; call setup again from an interactive session.`, details: { ...base, ran: false } };
 	}
@@ -432,20 +496,30 @@ export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<Ac
 		await ttt.ok(labelEditArgv(label), `ttt label edit ${label.name}`);
 		styled.push(label.name);
 	}
-	const ignore = await gitignored(ttt, project, workspace.dir);
-	writeDecision(deps.env, project.key, { state: "configured", source: plan.source, ...(plan.target ? { target: plan.target } : {}), workspace: workspace.dir, at: today() });
+	// After init, ask again: init may have moved legacy files to the personal folder.
+	const after = await filePaths(ttt, workspace.dir);
+	const ignore = await gitignored(ttt, project, after, share.share);
+	const home = dirname(after.config) !== dirname(after.cycle) ? dirname(after.config) : undefined;
+	writeDecision(deps.env, project.key, {
+		state: "configured",
+		source: plan.source,
+		...(plan.target ? { target: plan.target } : {}),
+		workspace: dirname(after.cycle),
+		...(home ? { personal: home } : {}),
+		at: today(),
+	});
 
 	const lines = [
 		`ttt is set up in ${workspace.dir} (${plan.source}${plan.target ? ` ${plan.target}` : ""}); the decision is recorded for ${project.key}.`,
 		...(reported.length > 0 ? [`Labels: ${reported.map((r) => `${r.name}: ${r.action}`).join(", ")}.`] : []),
 		...(styled.length > 0 ? [`Set color/description: ${styled.join(", ")}.`] : []),
-		ignore,
+		ignore.text,
 		plan.source === "local" ? "Next: `ttt create -t <title>` adds a ticket." : "Next: run `ttt sync` before the first claim.",
 		"",
 		"ttt init said:",
 		tail(run.stdout || run.stderr),
 	];
-	return { text: lines.join("\n"), details: { ...base, ran: true, labels: reported, styled, ignored: / is ignored by git/.test(ignore) } };
+	return { text: lines.join("\n"), details: { ...base, ran: true, labels: reported, styled, ignored: ignore.ok } };
 }
 
 function labelEditArgv(label: PlannedLabel): string[] {

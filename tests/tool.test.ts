@@ -15,15 +15,19 @@ test("the package registers one tool, team_work, and only the read-only prompt h
 	assert.equal(pi.tool.description, DESCRIPTION);
 });
 
-test("only src/prompt.ts subscribes to a pi event, and it cannot run ttt or write the tracker", () => {
+test("only src/prompt.ts subscribes to a pi event, and it can run nothing but `ttt config paths`", () => {
 	const files = (dir: string): string[] =>
 		readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith(".ts") ? [join(dir, e.name)] : []));
 	for (const file of files("src")) {
 		const source = readFileSync(join(root, file), "utf8");
 		if (file === join("src", "prompt.ts")) {
 			assert.deepEqual([...source.matchAll(/\bpi\.on\(\s*"([a-z_]+)"/g)].map((m) => m[1]), ["before_agent_start"]);
-			assert.doesNotMatch(source, /from "\.\/(ttt|actions\/[a-z]+)\.ts"/, "the prompt hook imports no runner or action");
+			assert.doesNotMatch(source, /^import (?!type )[^;]*from "\.\/(ttt|actions\/[a-z]+)\.ts"/m, "the prompt hook imports no runner or action, only types");
 			continue;
+		}
+		if (file === join("src", "paths.ts")) {
+			const runs = [...source.matchAll(/\brunner\(\s*[a-z]+,\s*(\[[^\]]*\])/g)].map((m) => m[1]);
+			assert.deepEqual(runs, ['["config", "paths", "--json"]'], "paths.ts runs only the read-only paths lookup");
 		}
 		assert.doesNotMatch(source, /\bpi\.(on|events\.on)\s*\(/, `${file} subscribes to an event`);
 	}

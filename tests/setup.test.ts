@@ -85,7 +85,7 @@ test("setup of a local board runs `ttt init --source local -y` after confirmatio
 	assert.match(pi.confirms[0]?.message ?? "", /Source: local board/);
 	assert.match(pi.confirms[0]?.message ?? "", /ttt init --source local -y/);
 	assert.match(text, /Initialization complete/);
-	assert.match(text, /\.ttt\/ is ignored/);
+	assert.match(text, /Ignored by git: \.ttt\/config\.toon, \.ttt\/local\.toon, \.ttt\/\.env, \.ttt\/cache\.toon, \.ttt\/cycle\.toon\./);
 	const record = readDecision(fake.env, repo.work);
 	assert.equal(record?.state, "configured");
 	assert.equal(record?.state === "configured" ? record.source : "", "local");
@@ -99,7 +99,7 @@ test("setup passes the local board's team and user, and --force over an existing
 	writeFileSync(join(repo.work, ".ttt", "config.toon"), "source:\n  type: local\n");
 	await pi.call({ action: "setup", source: "local", team: "MP", user: "weihung" }, { cwd: repo.work, answer: true });
 	assert.deepEqual(initCalls(fake.work()), [["init", "--source", "local", "-y", "--team", "MP", "--user", "weihung", "--force"]]);
-	assert.match(pi.confirms[0]?.message ?? "", /replaces the existing \.ttt config/);
+	assert.match(pi.confirms[0]?.message ?? "", /replaces the existing ttt config/);
 });
 
 test("setup runs nothing when the user says no, and without a UI returns the preview", async () => {
@@ -118,7 +118,7 @@ test("setup warns when .ttt/ is not ignored by git", async () => {
 	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }]);
 	const repo = gitRepo();
 	const { text } = await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
-	assert.match(text, /\.ttt\/ is NOT ignored/);
+	assert.match(text, /NOT ignored by git: \.ttt\/config\.toon/);
 });
 
 // ---- setup: forges and labels
@@ -336,7 +336,7 @@ test("with TOON_DIR set, setup previews, checks, runs, and records that workspac
 	await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
 	const message = pi.confirms[0]?.message ?? "";
 	assert.match(message, new RegExp(`Workspace: ${toon.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*TOON_DIR`));
-	assert.match(message, /replaces the existing \.ttt config/);
+	assert.match(message, /replaces the existing ttt config/);
 	const init = fake.calls().find((c) => c.argv[0] === "init" && !c.argv.includes("--help"));
 	assert.deepEqual(init?.argv, ["init", "--source", "local", "-y", "--force"]);
 	assert.equal(init?.toonDir, toon, "the run is pinned to the previewed workspace");

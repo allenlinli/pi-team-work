@@ -56,6 +56,9 @@ export const Params = Type.Object({
 		),
 	),
 	createLabels: Type.Optional(Type.Boolean({ description: "setup: create the labels the repo lacks (ttt init --create-labels)." })),
+	shareProject: Type.Optional(
+		Type.Boolean({ description: "setup: make .ttt/project.toon committable for the team (ttt init --share-project, ttt >= 3.21.0); default false keeps project settings local." }),
+	),
 	auth: Type.Optional(StringEnum(["cli", "token"] as const, { description: "setup on a forge: the logged-in gh/glab (cli, default) or a token from tokenEnv." })),
 	tokenEnv: Type.Optional(Type.String({ description: "setup with auth token: the NAME of the environment variable holding the token, never the token." })),
 	op: Type.Optional(StringEnum(LABEL_OPS, { description: "labels: list, create, edit, or bind." })),
@@ -96,6 +99,7 @@ export interface TeamWorkParams {
 	key?: string;
 	labels?: { inProgress?: SetupLabelParam; inReview?: SetupLabelParam; canceled?: SetupLabelParam };
 	createLabels?: boolean;
+	shareProject?: boolean;
 	auth?: "cli" | "token";
 	tokenEnv?: string;
 	op?: (typeof LABEL_OPS)[number];

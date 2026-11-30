@@ -77,7 +77,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 	}
 
 	return (pi: ExtensionAPI) => {
-		registerPrompt(pi, baseEnv);
+		registerPrompt(pi, baseEnv, runner);
 		pi.registerTool({
 			name: TOOL_NAME,
 			label: "Team Work",

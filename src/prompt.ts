@@ -3,7 +3,9 @@
  * system prompt (a section, so pi patches it only when it changes) and the
  * footer. In an undecided project it adds, once per session, an instruction
  * for the agent to ask the user whether they want ticket tracking. It reads
- * local files and git only: it never runs ttt and never writes anything.
+ * local files and git, and writes nothing. Where a workspace's files are
+ * comes from `ttt config paths --json`, run at most once per folder and
+ * layout (paths.ts), never every turn and never without a `.ttt` here.
  * Subagents get nothing; non-interactive runs get the status line only.
  */
 
@@ -11,9 +13,11 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { projectKey } from "./decisions.ts";
+import { createPathsCache } from "./paths.ts";
 import { type Project, type Remote, resolveProject, sessionEnv } from "./project.ts";
 import { safeId, safePath } from "./sanitize.ts";
-import { projectState, statusLine } from "./status.ts";
+import { type ProjectState, projectState, statusLine } from "./status.ts";
+import type { Runner } from "./ttt.ts";
 
 export const SECTION = "team_work";
 export const SETUP_MESSAGE = "team-work-setup";
@@ -61,8 +65,9 @@ function alreadyInstructed(sessionManager: SessionView | undefined): boolean {
 	}
 }
 
-export function registerPrompt(pi: ExtensionAPI, env: NodeJS.ProcessEnv): void {
+export function registerPrompt(pi: ExtensionAPI, env: NodeJS.ProcessEnv, runner: Runner): void {
 	const projects = new Map<string, Promise<Project>>();
+	const paths = createPathsCache(runner);
 	const instructed = new Set<string>();
 
 	pi.on("before_agent_start", async (event, ctx) => {
@@ -75,9 +80,10 @@ export function registerPrompt(pi: ExtensionAPI, env: NodeJS.ProcessEnv): void {
 		const resolved = await project;
 		// The home folder or the filesystem root outside git is not a project: nothing to report or ask.
 		if (!resolved.git && (resolved.key === projectKey(env.HOME?.trim() || homedir()) || dirname(resolved.key) === resolved.key)) return;
-		let state: ReturnType<typeof projectState>;
+		let state: ProjectState;
 		try {
-			state = projectState(sessionEnv(env, ctx.cwd), ctx.cwd, resolved);
+			const session = sessionEnv(env, ctx.cwd);
+			state = await projectState(session, ctx.cwd, resolved, (dir) => paths(session, ctx.cwd, resolved.checkout, dir));
 		} catch {
 			// Never the exception's text: it can quote file contents.
 			event.systemPromptOptions.sections[SECTION] = "ttt: status unavailable (the decision record could not be read)";

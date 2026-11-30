@@ -17,6 +17,8 @@ export type Decision =
 			target?: string;
 			/** The `.ttt` directory setup wrote. */
 			workspace?: string;
+			/** The folder ttt keeps your personal config.toon and local.toon in, when not the workspace (ttt >= 3.21). */
+			personal?: string;
 			at: string;
 	  };
 

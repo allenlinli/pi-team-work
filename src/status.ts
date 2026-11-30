@@ -1,13 +1,15 @@
 /**
  * The one-line ttt status the prompt carries, read only from local files:
- * `.ttt/config.toon`, `local.toon`, `cycle.toon`, and the decision record.
- * No network and no ttt run; decoded files are cached by mtime and size.
+ * the workspace's project, config, local, and cycle files (wherever ttt keeps
+ * them; see paths.ts) and the decision record. No network; decoded files are
+ * cached by mtime and size.
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { decode } from "@toon-format/toon";
 import { type Decision, readDecision } from "./decisions.ts";
+import { legacyPaths, type TttPaths } from "./paths.ts";
 import { type Project, workspaceDir } from "./project.ts";
 import { capLine, knownSource, safeDate, safeId, safePath } from "./sanitize.ts";
 
@@ -21,6 +23,8 @@ export interface WorkspaceStatus {
 	inProgress: string[];
 	/** Forge label roles not mapped in config; undefined for other sources. */
 	missingLabels?: string[];
+	/** A shared project.toon is here, but your personal ttt config is not. */
+	personalMissing?: boolean;
 }
 
 export type ProjectState =
@@ -60,20 +64,30 @@ function readToon(path: string): Doc | undefined {
 	return doc;
 }
 
-function firstTeamKey(config: Doc): string | undefined {
-	const teams = config.teams;
-	if (!isRecord(teams)) return undefined;
+function firstTeamKey(teams: Doc): string | undefined {
 	const first = Object.values(teams).find(isRecord);
 	return first ? (str(first.id) ?? str(first.name)) : undefined;
 }
 
-/** Reads the `.ttt` directory `dir`; undefined when config.toon is missing or not a ttt config. */
-export function readWorkspace(dir: string): WorkspaceStatus | undefined {
-	const config = readToon(join(dir, "config.toon"));
-	if (!config || !(isRecord(config.source) || isRecord(config.teams))) return undefined;
-	const local = readToon(join(dir, "local.toon")) ?? {};
-	const cycle = readToon(join(dir, "cycle.toon")) ?? {};
-	const sourceDoc = isRecord(config.source) ? config.source : {};
+const describesWorkspace = (doc: Doc | undefined): doc is Doc => Boolean(doc && (isRecord(doc.source) || isRecord(doc.teams)));
+
+/**
+ * Reads the workspace `dir` from its files, merged as ttt merges them: a
+ * shared project.toon gives the source, target, and team over the personal
+ * config.toon; local.toon gives the user. Undefined when neither file
+ * describes a workspace.
+ */
+export function readWorkspace(dir: string, paths: TttPaths = legacyPaths(dir)): WorkspaceStatus | undefined {
+	const shared = readToon(paths.project);
+	const project = describesWorkspace(shared) ? shared : undefined;
+	const config = readToon(paths.config);
+	if (!project && !describesWorkspace(config)) return undefined;
+	const settings = config ?? {};
+	const localDoc = readToon(paths.local);
+	const local = localDoc ?? {};
+	const cycle = readToon(paths.cycle) ?? {};
+	const sourceDoc = project && isRecord(project.source) ? project.source : isRecord(settings.source) ? settings.source : {};
+	const teams: Doc = { ...(isRecord(settings.teams) ? settings.teams : {}), ...(project && isRecord(project.teams) ? project.teams : {}) };
 	// ttt reads a config without source.type as Linear.
 	const source = str(sourceDoc.type) ?? "linear";
 
@@ -85,13 +99,13 @@ export function readWorkspace(dir: string): WorkspaceStatus | undefined {
 		const labels = isRecord(forge.labels) ? forge.labels : {};
 		missingLabels = (["in_progress", "in_review"] as const).filter((role) => !str(labels[role])).map((role) => role.replace("_", "-"));
 	} else {
-		const team = str(local.team);
-		const entry = team && isRecord(config.teams) ? config.teams[team] : undefined;
-		target = isRecord(entry) ? (str(entry.id) ?? team) : (team ?? firstTeamKey(config));
+		const team = (project ? str(project.team) : undefined) ?? str(local.team);
+		const entry = team ? teams[team] : undefined;
+		target = isRecord(entry) ? (str(entry.id) ?? team) : (team ?? firstTeamKey(teams));
 	}
 
 	const current = Array.isArray(local.current_user) ? local.current_user.map(String) : str(local.current_user) ? [String(local.current_user)] : [];
-	const users = isRecord(config.users) ? config.users : {};
+	const users = isRecord(settings.users) ? settings.users : {};
 	const names = new Set<string>();
 	let user: string | undefined;
 	for (const key of current) {
@@ -115,14 +129,25 @@ export function readWorkspace(dir: string): WorkspaceStatus | undefined {
 		})
 		.map((t) => String(t.id));
 
-	return { dir, source, ...(target ? { target } : {}), ...(user ? { user } : {}), inProgress, ...(missingLabels ? { missingLabels } : {}) };
+	return {
+		dir,
+		source,
+		...(target ? { target } : {}),
+		...(user ? { user } : {}),
+		inProgress,
+		...(missingLabels ? { missingLabels } : {}),
+		...(project && !localDoc ? { personalMissing: true } : {}),
+	};
 }
 
+/** Where the workspace `dir`'s files are; without one, the legacy layout. */
+export type PathsLookup = (dir: string) => Promise<TttPaths>;
+
 /** A workspace visible from `cwd` wins; else the project's recorded decision; else undecided. */
-export function projectState(env: NodeJS.ProcessEnv, cwd: string, project: Project): ProjectState {
+export async function projectState(env: NodeJS.ProcessEnv, cwd: string, project: Project, lookup?: PathsLookup): Promise<ProjectState> {
 	const found = workspaceDir(env, cwd, true);
 	if (found && existsSync(found.dir)) {
-		const workspace = readWorkspace(found.dir);
+		const workspace = readWorkspace(found.dir, lookup ? await lookup(found.dir) : undefined);
 		return workspace ? { kind: "workspace", workspace } : { kind: "unreadable", dir: found.dir };
 	}
 	const decision = readDecision(env, project.key);
@@ -169,7 +194,8 @@ function render(state: ProjectState): string {
 			const w = state.workspace;
 			const parts = [`ttt: ${[sourceLabel(w.source), safeId(w.target)].filter(Boolean).join(" ")}`];
 			const user = safeId(w.user);
-			if (user) parts.push(`you: ${user}`);
+			if (w.personalMissing) parts.push("you: not set up (run ttt init)");
+			else if (user) parts.push(`you: ${user}`);
 			const ids = w.inProgress;
 			const shown = ids.slice(0, 3).map((id) => safeId(id) ?? "?");
 			parts.push(ids.length === 0 ? "in progress: none" : `in progress: ${ids.length} (${[...shown, ...(ids.length > 3 ? ["…"] : [])].join(", ")})`);
