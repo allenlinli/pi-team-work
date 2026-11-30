@@ -11,6 +11,7 @@ import { fakeTtt, gitRepo, loadPi, type Rule, routingRunner } from "./helpers.ts
 
 const VERSION_321 = "team-toon-tack v3.21.0\n";
 const VERSION_320 = "team-toon-tack v3.20.0\n";
+const VERSION_3211 = "team-toon-tack v3.21.1\n";
 
 const GITHUB_PROJECT = { version: 1, source: { type: "github", github: { host: "github.com", repo: "acme/app", labels: { in_progress: "doing", in_review: "review" } } }, team: "app", teams: { app: { id: "APP", name: "app" } } };
 
@@ -116,7 +117,7 @@ test("a shared local board pins its team key; nothing leaves the machine", async
 
 test("a shared Trello board needs the member and selects the board by its id", async () => {
 	const c = sharedClone({ version: 1, source: { type: "trello" }, team: "b", teams: { b: { id: "5f0a1b2c3d4e", name: "Board" } } });
-	const { fake, pi } = setupPi(c.paths, [], { TRELLO_API_KEY: "k", TRELLO_TOKEN: "t" });
+	const { fake, pi } = setupPi(c.paths, [], { TRELLO_API_KEY: "k", TRELLO_TOKEN: "t" }, VERSION_3211);
 	await assert.rejects(pi.call({ action: "setup" }, { cwd: c.work, answer: true }), /needs user \(the member\)/);
 	await pi.call({ action: "setup", user: "bob" }, { cwd: c.work, answer: true });
 	assert.deepEqual(inits(fake), [["init", "--source", "trello", "-y", "--team-id=5f0a1b2c3d4e", "--user=bob"]]);
@@ -125,7 +126,7 @@ test("a shared Trello board needs the member and selects the board by its id", a
 
 test("a shared Linear team needs the key in the environment", async () => {
 	const c = sharedClone({ version: 1, source: { type: "linear" }, team: "eng", teams: { eng: { id: "a1b2c3d4-0000-4000-8000-000000000000", name: "Eng" } } });
-	const { pi } = setupPi(c.paths);
+	const { pi } = setupPi(c.paths, [], {}, VERSION_3211);
 	await assert.rejects(pi.call({ action: "setup" }, { cwd: c.work, answer: true }), /LINEAR_API_KEY/);
 });
 
@@ -187,3 +188,22 @@ test("a declined shared project, or one with your personal config, gets no instr
 	assert.equal(fired.result, undefined);
 	assert.match(fired.sections[SECTION] ?? "", /you: bob/);
 });
+
+// ---- ttt 3.21.0 does not check a Linear or Trello target against project.toon on a first personal init (fixed in 3.21.1)
+
+for (const [source, project] of [
+	["linear", { version: 1, source: { type: "linear" }, team: "eng", teams: { eng: { id: "a1b2c3d4-0000-4000-8000-000000000000", name: "Eng" } } }],
+	["trello", { version: 1, source: { type: "trello" }, team: "b", teams: { b: { id: "5f0a1b2c3d4e", name: "Board" } } }],
+] as const) {
+	test(`personal setup of a shared ${source} target needs ttt ≥3.21.1; a forge target 3.21.0`, async () => {
+		const env = { LINEAR_API_KEY: "lin_x", TRELLO_API_KEY: "k", TRELLO_TOKEN: "t" };
+		const c = sharedClone(project);
+		const { fake, pi } = setupPi(c.paths, [], env, VERSION_321);
+		await assert.rejects(pi.call({ action: "setup", user: "bob" }, { cwd: c.work, answer: true }), /needs ttt ≥3\.21\.1/);
+		assert.deepEqual(inits(fake), []);
+		assert.equal(pi.confirms.length, 0);
+		const ok = setupPi(c.paths, [], env, VERSION_3211);
+		await ok.pi.call({ action: "setup", user: "bob" }, { cwd: c.work, answer: true });
+		assert.equal(inits(ok.fake).length, 1);
+	});
+}

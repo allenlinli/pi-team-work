@@ -28,6 +28,8 @@ import type { Confirmer } from "./handoff.ts";
 import { type ActionResult, tail } from "./types.ts";
 
 export const LABELS_TTT = "3.20.0";
+/** The first ttt whose personal init checks a Linear team or Trello board against the confirmed target. */
+export const PERSONAL_TEAM_TTT = "3.21.1";
 export const UPGRADE_320 = UPGRADE.replace(/@\^[\d.]+/, `@^${LABELS_TTT}`);
 
 /** Prefixes of GitHub and GitLab tokens, refused as a variable name (as ttt's forge/auth.ts does). */
@@ -250,8 +252,15 @@ function requireTrelloKeys(vars: NodeJS.ProcessEnv): void {
  * shared target itself so ttt can pin it as confirmed. No label, key, or share
  * flag: the team's settings are not changed.
  */
-function planPersonal(params: TeamWorkParams, shared: SharedProject, file: string, vars: NodeJS.ProcessEnv): Plan {
+function planPersonal(params: TeamWorkParams, shared: SharedProject, file: string, vars: NodeJS.ProcessEnv, version: string | undefined): Plan {
 	const fixed = `the shared project in ${file}`;
+	// ttt 3.21.0 checks a forge's repo and host at run time, but on a first personal init it takes a Linear
+	// team or Trello board from project.toon as it reads it then, unchecked against the target confirmed here.
+	if ((shared.source === "linear" || shared.source === "trello") && !atLeast(version, PERSONAL_TEAM_TTT)) {
+		throw new TeamWorkRefusal(
+			`setup: personal setup of a shared ${shared.source} target needs ttt ≥${PERSONAL_TEAM_TTT}, which checks the team or board against the one you confirm. Upgrade with \`${UPGRADE.replace(/@\^[\d.]+/, `@^${PERSONAL_TEAM_TTT}`)}\`; nothing ran.`,
+		);
+	}
 	if (params.source && params.source !== shared.source) {
 		throw new TeamWorkRefusal(`setup: ${file} sets ${describeShared(shared)}; personal setup cannot switch to ${params.source}. Nothing ran.`);
 	}
@@ -567,7 +576,7 @@ export async function setup(raw: TeamWorkParams, deps: SetupDeps): Promise<Actio
 	}
 	if (!personalOnly && !params.source) throw new TeamWorkRefusal("setup needs source: github, gitlab, linear, trello, or local.");
 	const planned = personalOnly
-		? planPersonal(params, readSharedProject(sharedFile), inside(project.checkout, sharedFile) ?? sharedFile, deps.env)
+		? planPersonal(params, readSharedProject(sharedFile), inside(project.checkout, sharedFile) ?? sharedFile, deps.env, version)
 		: params.source === "github" || params.source === "gitlab"
 			? await planForge(params, project, ttt, version, deps.env)
 			: params.source === "trello"
