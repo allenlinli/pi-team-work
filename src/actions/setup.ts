@@ -110,9 +110,43 @@ function needs320(what: string): TeamWorkRefusal {
 	return new TeamWorkRefusal(`${what} needs ttt ≥${LABELS_TTT}. Upgrade with \`${UPGRADE_320}\`; nothing ran.`);
 }
 
-function checkArg(name: string, value: string | undefined): void {
-	if (value?.startsWith("-")) throw new TeamWorkRefusal(`setup: ${name} must not start with "-"; got ${JSON.stringify(value)}.`);
+/** One value: trimmed first, then checked, so no leading space hides a flag. The value is never echoed (it may be a pasted token). */
+function normalizeValue(name: string, raw: string | undefined): string | undefined {
+	if (raw === undefined) return undefined;
+	const value = raw.trim();
+	if (value === "") return undefined;
+	if (/[\p{Cc}\p{Cf}]/u.test(value)) throw new TeamWorkRefusal(`setup: ${name} must not hold control or format characters; nothing ran.`);
+	if (value.startsWith("-")) throw new TeamWorkRefusal(`setup: ${name} must not start with "-"; nothing ran.`);
+	return value;
 }
+
+const VALUE_FIELDS = ["user", "team", "repo", "host", "key", "tokenEnv"] as const;
+
+/**
+ * Every free-text parameter, trimmed then checked, before anything reads it.
+ * Values still go to ttt as one `--flag=value` argument each (see flag()).
+ */
+function normalizeParams(params: TeamWorkParams): TeamWorkParams {
+	const out: TeamWorkParams = { ...params };
+	for (const field of VALUE_FIELDS) {
+		const value = normalizeValue(field, params[field]);
+		if (value === undefined) delete out[field];
+		else out[field] = value;
+	}
+	if (params.labels) {
+		const labels: NonNullable<TeamWorkParams["labels"]> = {};
+		for (const [role, label] of Object.entries(params.labels) as [keyof typeof labels, SetupLabelParam | undefined][]) {
+			if (!label) continue;
+			const name = normalizeValue(`labels.${role}.name`, label.name);
+			if (name !== undefined) labels[role] = { ...label, name };
+		}
+		out.labels = labels;
+	}
+	return out;
+}
+
+/** `--flag=value`: ttt, gh, and glab read it as one option whatever the value starts with. */
+const flag = (name: string, value: string) => `${name}=${value}`;
 
 export type ProjectFactory = (cwd: string) => Promise<Project>;
 /** A ttt run in `cwd`; `env` replaces the session environment when given. */
@@ -190,7 +224,7 @@ function forgeAuth(params: TeamWorkParams, vars: NodeJS.ProcessEnv, source: "git
 		tokenNote: tokenEnv ? `token from $${tokenEnv}, read by ttt at each request` : `cli (the logged-in ${cli})`,
 		/** Whose credentials ttt sends to the forge. */
 		credentials: tokenEnv ? `$${tokenEnv}` : `the logged-in ${cli}`,
-		argv: ["--auth", auth, ...(tokenEnv ? ["--token-env", tokenEnv] : [])],
+		argv: [flag("--auth", auth), ...(tokenEnv ? [flag("--token-env", tokenEnv)] : [])],
 	};
 }
 
@@ -226,22 +260,21 @@ function planPersonal(params: TeamWorkParams, shared: SharedProject, file: strin
 			throw new TeamWorkRefusal(`setup: ${name} belongs to ${fixed}, which personal setup never changes; change it with team_work action=labels or in project.toon. Nothing ran.`);
 		}
 	}
-	checkArg("user", params.user);
-	const named = params.user?.trim();
-	const user = named ? ["--user", named] : [];
+	const named = params.user;
+	const user = named ? [flag("--user", named)] : [];
 	const userLine = `User: ${named || (shared.source === "local" ? "your OS user name" : shared.source === "linear" ? "ttt's default" : "the authenticated login")}`;
 	const header = [`Personal setup for ${fixed}: only your identity and credentials are set; the team's settings there are not changed.`, `Shared target: ${describeShared(shared)}`];
 	const plan = (argv: string[], summary: string[]): Plan => ({ source: shared.source, argv, summary: [...header, ...summary], target: shared.target, labels: [], styleAfter: [], json: false });
 
 	if (shared.source === "github" || shared.source === "gitlab") {
-		const flag = shared.source === "github" ? "--repo" : "--project";
+		const targetFlag = shared.source === "github" ? "--repo" : "--project";
 		if ((params.repo && params.repo.trim() !== shared.target) || (params.host && params.host.trim().toLowerCase() !== shared.host)) {
 			throw new TeamWorkRefusal(`setup: ${file} sets ${shared.target} on ${shared.host}; personal setup confirms that target and no other. Nothing ran.`);
 		}
 		if (params.team) throw new TeamWorkRefusal("setup: team is not a GitHub or GitLab option. Nothing ran.");
 		const auth = forgeAuth(params, vars, shared.source);
 		return plan(
-			["init", "--source", shared.source, "-y", flag, shared.target, ...(shared.host !== DEFAULT_HOST[shared.source] ? ["--host", shared.host] : []), ...user, ...auth.argv],
+			["init", "--source", shared.source, "-y", flag(targetFlag, shared.target), ...(shared.host !== DEFAULT_HOST[shared.source] ? [flag("--host", shared.host)] : []), ...user, ...auth.argv],
 			[`Confirming this target lets your credentials (${auth.credentials}) go to ${shared.host} for ${shared.target}.`, userLine, `Auth: ${auth.tokenNote}`],
 		);
 	}
@@ -251,10 +284,10 @@ function planPersonal(params: TeamWorkParams, shared: SharedProject, file: strin
 	}
 	switch (shared.source) {
 		case "local":
-			return plan(["init", "--source", "local", "-y", "--team", shared.target, ...user], ["Confirming this target pins it for you; no credentials leave this machine (local board).", userLine]);
+			return plan(["init", "--source", "local", "-y", flag("--team", shared.target), ...user], ["Confirming this target pins it for you; no credentials leave this machine (local board).", userLine]);
 		case "linear":
 			requireLinearKey(vars);
-			return plan(["init", "--source", "linear", "-y", "--team", shared.target, ...user], [`Confirming this target lets your LINEAR_API_KEY go to Linear for team ${shared.target}.`, userLine]);
+			return plan(["init", "--source", "linear", "-y", flag("--team", shared.target), ...user], [`Confirming this target lets your LINEAR_API_KEY go to Linear for team ${shared.target}.`, userLine]);
 		case "trello":
 			if (!named) throw new TeamWorkRefusal("setup of a shared Trello board needs user (the member), as the user named it; ttt matches it exactly or refuses. Nothing ran.");
 			requireTrelloKeys(vars);
@@ -282,7 +315,6 @@ async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, ver
 		const choice: SetupLabelParam | undefined = chosen[role];
 		if (!choice?.name?.trim()) continue;
 		const name = choice.name.trim();
-		checkArg(`labels.${role}.name`, name);
 		const mode = known ? (known.some((l) => sameLabel(l.name, name)) ? "bind" : "create") : "unknown";
 		const styled = choice.color !== undefined || choice.description !== undefined;
 		if (styled && mode === "bind") {
@@ -309,15 +341,13 @@ async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, ver
 		"--source",
 		source,
 		"-y",
-		source === "github" ? "--repo" : "--project",
-		target,
-		...(host ? ["--host", host] : []),
-		...(params.key ? ["--key", params.key] : []),
-		...(params.user ? ["--user", params.user] : []),
-		...labels.flatMap((l) => [LABEL_FLAGS[l.role], l.name]),
-		"--auth",
-		auth,
-		...(tokenEnv ? ["--token-env", tokenEnv] : []),
+		flag(source === "github" ? "--repo" : "--project", target),
+		...(host ? [flag("--host", host)] : []),
+		...(params.key ? [flag("--key", params.key)] : []),
+		...(params.user ? [flag("--user", params.user)] : []),
+		...labels.flatMap((l) => [flag(LABEL_FLAGS[l.role], l.name)]),
+		flag("--auth", auth),
+		...(tokenEnv ? [flag("--token-env", tokenEnv)] : []),
 		...(params.createLabels ? ["--create-labels"] : []),
 		...(json ? ["--json"] : []),
 	];
@@ -408,10 +438,8 @@ function planOther(params: TeamWorkParams, env: NodeJS.ProcessEnv, workspace: st
 	const source = params.source as "local" | "linear";
 	if (params.labels || params.createLabels) throw new TeamWorkRefusal(`setup: labels and createLabels are for GitHub and GitLab, not ${source}.`);
 	if (params.auth || params.tokenEnv) throw new TeamWorkRefusal(`setup: auth and tokenEnv are for GitHub and GitLab, not ${source}.`);
-	checkArg("team", params.team);
-	checkArg("user", params.user);
 	if (source === "linear") requireLinearKey(env);
-	const argv = ["init", "--source", source, "-y", ...(params.team ? ["--team", params.team] : []), ...(params.user ? ["--user", params.user] : [])];
+	const argv = ["init", "--source", source, "-y", ...(params.team ? [flag("--team", params.team)] : []), ...(params.user ? [flag("--user", params.user)] : [])];
 	const summary = [
 		`Source: ${source === "local" ? "local board (.ttt/local, no account)" : source}`,
 		source === "local" ? boardKeyLine(params.team, workspace) : `Team: ${params.team ?? "ttt's default"}`,
@@ -509,7 +537,8 @@ export interface SetupDeps {
 	workspaceVia?: "TOON_DIR" | "LINEAR_TOON_DIR";
 }
 
-export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<ActionResult> {
+export async function setup(raw: TeamWorkParams, deps: SetupDeps): Promise<ActionResult> {
+	const params = normalizeParams(raw);
 	const project = await deps.project(deps.cwd);
 	if (project.mismatch) {
 		throw new TeamWorkRefusal(

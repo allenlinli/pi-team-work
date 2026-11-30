@@ -98,7 +98,7 @@ test("setup passes the local board's team and user, and --force over an existing
 	mkdirSync(join(repo.work, ".ttt"));
 	writeFileSync(join(repo.work, ".ttt", "config.toon"), "source:\n  type: local\n");
 	await pi.call({ action: "setup", source: "local", team: "MP", user: "weihung" }, { cwd: repo.work, answer: true });
-	assert.deepEqual(initCalls(fake.work()), [["init", "--source", "local", "-y", "--team", "MP", "--user", "weihung", "--force"]]);
+	assert.deepEqual(initCalls(fake.work()), [["init", "--source", "local", "-y", "--team=MP", "--user=weihung", "--force"]]);
 	assert.match(pi.confirms[0]?.message ?? "", /replaces the existing ttt config/);
 });
 
@@ -129,7 +129,7 @@ test("setup of GitHub without labels lists the repo's labels and proposes names 
 	const { text, details } = await pi.call({ action: "setup", source: "github" }, { cwd: repo.work });
 	assert.deepEqual(
 		fake.work().find((argv) => argv[0] === "gh"),
-		["gh", "label", "list", "--repo", "wayne930242/skald", "--json", "name,color,description", "--limit", "500"],
+		["gh", "label", "list", "--repo=wayne930242/skald", "--json", "name,color,description", "--limit", "500"],
 	);
 	assert.deepEqual(initCalls(fake.work()), []);
 	assert.equal(details.phase, "labels");
@@ -154,7 +154,7 @@ test("setup binds existing GitHub labels without --create-labels", async () => {
 		{ cwd: repo.work, answer: true },
 	);
 	assert.deepEqual(initCalls(fake.work()), [
-		["init", "--source", "github", "-y", "--repo", "wayne930242/skald", "--in-progress-label", "status: doing", "--in-review-label", "type: feature", "--auth", "cli", "--json"],
+		["init", "--source", "github", "-y", "--repo=wayne930242/skald", "--in-progress-label=status: doing", "--in-review-label=type: feature", "--auth=cli", "--json"],
 	]);
 	const message = pi.confirms[0]?.message ?? "";
 	assert.match(message, /Repo: wayne930242\/skald/);
@@ -204,16 +204,11 @@ test("setup creates new labels with --create-labels, then sets the colors it pro
 			"--source",
 			"github",
 			"-y",
-			"--repo",
-			"wayne930242/skald",
-			"--user",
-			"wayne930242",
-			"--in-progress-label",
-			"status: in progress",
-			"--in-review-label",
-			"status: doing",
-			"--auth",
-			"cli",
+			"--repo=wayne930242/skald",
+			"--user=wayne930242",
+			"--in-progress-label=status: in progress",
+			"--in-review-label=status: doing",
+			"--auth=cli",
 			"--create-labels",
 			"--json",
 		],
@@ -259,25 +254,19 @@ test("setup of GitLab maps the project, token auth, and the canceled label", asy
 		},
 		{ cwd: repo.work, answer: true },
 	);
-	assert.deepEqual(fake.work().find((argv) => argv[0] === "glab"), ["glab", "label", "list", "--repo", "group/sub/mp", "--output", "json", "--per-page", "100"]);
+	assert.deepEqual(fake.work().find((argv) => argv[0] === "glab"), ["glab", "label", "list", "--repo=group/sub/mp", "--output", "json", "--per-page", "100"]);
 	assert.deepEqual(initCalls(fake.work()), [
 		[
 			"init",
 			"--source",
 			"gitlab",
 			"-y",
-			"--project",
-			"group/sub/mp",
-			"--in-progress-label",
-			"Doing",
-			"--in-review-label",
-			"Review",
-			"--canceled-label",
-			"Won't do",
-			"--auth",
-			"token",
-			"--token-env",
-			"GITLAB_TOKEN",
+			"--project=group/sub/mp",
+			"--in-progress-label=Doing",
+			"--in-review-label=Review",
+			"--canceled-label=Won't do",
+			"--auth=token",
+			"--token-env=GITLAB_TOKEN",
 			"--json",
 		],
 	]);
@@ -302,7 +291,7 @@ test("setup of Linear with its key in the environment passes team and user only"
 	const repo = gitRepo();
 	writeFileSync(join(repo.work, ".gitignore"), ".ttt/\n");
 	await pi.call({ action: "setup", source: "linear", team: "MP", user: "alice@example.com" }, { cwd: repo.work, answer: true });
-	assert.deepEqual(initCalls(fake.work()), [["init", "--source", "linear", "-y", "--team", "MP", "--user", "alice@example.com"]]);
+	assert.deepEqual(initCalls(fake.work()), [["init", "--source", "linear", "-y", "--team=MP", "--user=alice@example.com"]]);
 	assert.ok(!JSON.stringify(fake.work()).includes("lin_test"));
 });
 
@@ -527,7 +516,7 @@ test("setup accepts a tokenEnv picked from the variables set", async () => {
 		{ action: "setup", source: "github", auth: "token", tokenEnv: "WORK_GH_TOKEN", labels: { inProgress: { name: "status: doing" }, inReview: { name: "type: feature" } } },
 		{ cwd: repo.work, answer: true },
 	);
-	assert.ok(initCalls(fake.work())[0]?.includes("WORK_GH_TOKEN"));
+	assert.ok(initCalls(fake.work())[0]?.includes("--token-env=WORK_GH_TOKEN"));
 	assert.ok(!JSON.stringify(fake.work()).includes("ghp_value"));
 });
 
@@ -636,7 +625,7 @@ test("token auth without tokenEnv runs with the checked default name, passed exp
 	const repo = githubClone();
 	await pi.call({ action: "setup", source: "github", auth: "token", labels: { inProgress: { name: "status: doing" }, inReview: { name: "type: feature" } } }, { cwd: repo.work, answer: true });
 	const argv = initCalls(fake.work())[0] ?? [];
-	assert.deepEqual(argv.slice(argv.indexOf("--auth")), ["--auth", "token", "--token-env", "GH_TOKEN", "--json"]);
+	assert.deepEqual(argv.slice(argv.indexOf("--auth=token")), ["--auth=token", "--token-env=GH_TOKEN", "--json"]);
 	assert.match(pi.confirms[0]?.message ?? "", /Auth: token from \$GH_TOKEN/);
 });
 

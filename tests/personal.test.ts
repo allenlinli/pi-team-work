@@ -48,7 +48,7 @@ test("a shared GitHub project gets personal-only init: target pin, user, and aut
 	const c = sharedClone();
 	const { fake, pi } = setupPi(c.paths);
 	const { text, details } = await pi.call({ action: "setup" }, { cwd: c.work, answer: true });
-	assert.deepEqual(inits(fake), [["init", "--source", "github", "-y", "--repo", "acme/app", "--auth", "cli"]]);
+	assert.deepEqual(inits(fake), [["init", "--source", "github", "-y", "--repo=acme/app", "--auth=cli"]]);
 	assert.deepEqual(fake.work().filter((argv) => argv[0] === "gh"), [], "the repo's labels are the team's: nothing reads them");
 	const message = pi.confirms[0]?.message ?? "";
 	assert.match(message, /Personal setup for the shared project in \.ttt\/project\.toon/);
@@ -64,7 +64,7 @@ test("personal setup passes the user and a checked token variable", async () => 
 	const c = sharedClone();
 	const { fake, pi } = setupPi(c.paths, [], { WORK_GH_TOKEN: "ghp_x" });
 	await pi.call({ action: "setup", user: "bob", auth: "token", tokenEnv: "WORK_GH_TOKEN" }, { cwd: c.work, answer: true });
-	assert.deepEqual(inits(fake), [["init", "--source", "github", "-y", "--repo", "acme/app", "--user", "bob", "--auth", "token", "--token-env", "WORK_GH_TOKEN"]]);
+	assert.deepEqual(inits(fake), [["init", "--source", "github", "-y", "--repo=acme/app", "--user=bob", "--auth=token", "--token-env=WORK_GH_TOKEN"]]);
 	assert.match(pi.confirms[0]?.message ?? "", /your credentials \(\$WORK_GH_TOKEN\) go to github\.com/);
 });
 
@@ -100,7 +100,7 @@ test("a self-hosted GitLab target passes its host, and the confirmation names it
 	const c = sharedClone({ version: 1, source: { type: "gitlab", gitlab: { host: "git.acme.dev", project: "grp/sub/app", labels: { in_progress: "doing" } } }, team: "app", teams: { app: { id: "APP", name: "app" } } });
 	const { fake, pi } = setupPi(c.paths);
 	await pi.call({ action: "setup" }, { cwd: c.work, answer: true });
-	assert.deepEqual(inits(fake), [["init", "--source", "gitlab", "-y", "--project", "grp/sub/app", "--host", "git.acme.dev", "--auth", "cli"]]);
+	assert.deepEqual(inits(fake), [["init", "--source", "gitlab", "-y", "--project=grp/sub/app", "--host=git.acme.dev", "--auth=cli"]]);
 	assert.match(pi.confirms[0]?.message ?? "", /go to git\.acme\.dev for grp\/sub\/app/);
 });
 
@@ -108,7 +108,7 @@ test("a shared local board pins its team key; nothing leaves the machine", async
 	const c = sharedClone({ version: 1, source: { type: "local" }, team: "rep", teams: { rep: { id: "REP", name: "REP" } } });
 	const { fake, pi } = setupPi(c.paths);
 	await pi.call({ action: "setup", user: "bob" }, { cwd: c.work, answer: true });
-	assert.deepEqual(inits(fake), [["init", "--source", "local", "-y", "--team", "REP", "--user", "bob"]]);
+	assert.deepEqual(inits(fake), [["init", "--source", "local", "-y", "--team=REP", "--user=bob"]]);
 	const message = pi.confirms[0]?.message ?? "";
 	assert.match(message, /Shared target: local board REP/);
 	assert.match(message, /no credentials leave this machine/);

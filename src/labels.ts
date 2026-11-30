@@ -43,8 +43,8 @@ export async function readForgeLabels(ttt: Ttt, source: "github" | "gitlab", hos
 	const repo = host && host !== defaultHost ? `${host}/${target}` : target;
 	const [bin, args] =
 		source === "github"
-			? ["gh", ["label", "list", "--repo", repo, "--json", "name,color,description", "--limit", "500"]]
-			: ["glab", ["label", "list", "--repo", repo, "--output", "json", "--per-page", "100"]];
+			? ["gh", ["label", "list", `--repo=${repo}`, "--json", "name,color,description", "--limit", "500"]]
+			: ["glab", ["label", "list", `--repo=${repo}`, "--output", "json", "--per-page", "100"]];
 	let result: Awaited<ReturnType<Ttt["exec"]>>;
 	try {
 		result = await ttt.exec(bin, args);
