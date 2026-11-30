@@ -28,17 +28,18 @@ In a project with no ttt workspace and no recorded decision, the agent asks you 
 Your answer is stored, and no later session asks again.
 The record is kept per project in `~/.pi/agent/team-work/projects.json` (under `$PI_CODING_AGENT_DIR` when that is set). The file is mode 0600, outside the repository, so a "no" leaves nothing in your repo.
 Subfolders of a clone, and worktrees that git registered for it, share the main checkout's decision. The checkout is the folder that physically holds `.git` above the session folder. setup checks the worktree registration both ways, and a checkout it can't verify keeps its own decision. When git reports another top folder (through `core.worktree`, for example), setup refuses.
-A folder that already holds a valid `.ttt/` counts as set up, with or without a record.
+A folder that already holds a valid `.ttt/` counts as set up, with or without a record. With ttt 3.21 that includes a clone whose `.ttt/` holds only a shared `project.toon`.
 To change your mind, run setup again, or call `forget` to clear the decision.
 
 Setup runs `ttt init` non-interactively in the checkout's top folder.
 It writes the workspace where ttt would put it: `$TOON_DIR` or `$LINEAR_TOON_DIR` when set, resolved against the session folder, otherwise `.ttt` in the checkout. The confirmation shows this absolute path. The overwrite check, the run, the record, the status line, and every later ttt call all use it.
 Before it runs, a dialog shows you every option: source, repo, user, labels, and auth mode.
 It runs only if you confirm. Without a UI, you get the preview and nothing runs.
+With ttt 3.21 or later, the dialog also shows where your personal settings go (the user config folder, such as `~/.config/ttt/projects/<hash>/`) and whether the project settings are shared. Sharing writes `.ttt/project.toon` for the team to commit. It is off unless you ask for it (`shareProject: true`), and setup always passes `--share-project` or `--no-share-project` explicitly. A project that is already shared stays shared: ttt can't unshare it, so setup refuses `shareProject: false` there.
 No argument ever holds a token: token auth takes the name of the variable, and Linear and Trello keys come from the environment.
 The variable name is checked as strictly as ttt checks it, and it must be a variable that is set in pi's environment. Input that equals a credential variable's value is refused. No refusal repeats the input; each lists the token variables already set, by name only.
 For Trello you name the board and the member. Before the confirmation, setup resolves both through ttt (`ttt init --resolve`) and shows their ids. A name that matches nothing is refused; setup never falls back to the first board or member. init then runs with the confirmed ids (`--team-id`, `--user-id`), so renaming a board after you confirm can't change which one is set up.
-After `ttt init`, setup checks that git ignores `.ttt/`.
+After `ttt init`, setup asks ttt where the files ended up and checks that git ignores every one inside the checkout except `.ttt/project.toon`: personal settings, any `.env`, the cache, and the cycle. A shared `project.toon` may be committed. The record keeps the workspace folder and, with ttt 3.21, the personal folder.
 
 On GitHub and GitLab, claim and review need an In Progress label and an In Review label.
 The first setup call runs nothing. It lists the repo's existing labels, and the agent proposes new names, and colors if useful, that match how the repo already names its labels, such as `status: in progress` next to `type: bug`.
@@ -56,7 +57,8 @@ ttt: not set up (declined 2026-11-30)
 ttt: undecided
 ```
 
-The line is built from the local `.ttt/` files and the decision record alone, with no network call and no ttt run. pi updates the prompt only when the line changes.
+The line is built from local files and the decision record alone, with no network call. With ttt 3.21 the files are split: `.ttt/project.toon` (when shared), `cache.toon`, and `cycle.toon` stay in the repo, and your `config.toon` and `local.toon` live in the user config folder. The package learns where they are from `ttt config paths --json`, which reads only local files. It runs that once per folder, and again only when the workspace, `TOON_DIR`, `TTT_CONFIG_HOME`, or the layout of `.ttt` changes, never every turn. A folder without `.ttt` never runs ttt for its status. An older ttt, or a workspace still in the legacy layout, is read straight from `.ttt/`.
+A shared project read with its personal config missing shows `you: not set up (run ttt init)`. pi updates the prompt only when the line changes.
 Subagents get no status line and are never asked. Non-interactive runs get the line but never the question.
 
 ## Actions

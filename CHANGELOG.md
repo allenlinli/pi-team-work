@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- The status line reads ttt 3.21's layout, where personal `config.toon` and `local.toon` live in the user config folder and the repo's `.ttt/` keeps `project.toon` (when shared), `cache.toon`, and `cycle.toon`. It asks `ttt config paths --json` where the files are once per folder, and again only when the workspace, `TOON_DIR`, `TTT_CONFIG_HOME`, or the layout changes, never every turn. A shared `project.toon` gives the source, target, and team; your `local.toon` gives the user. An older ttt or a legacy `.ttt/` layout is read as before.
+- setup shows where your personal settings go and whether project settings are shared, and passes `--share-project` or `--no-share-project` (ttt 3.21). Settings stay local unless you set `shareProject: true`; an already shared project stays shared.
+- setup's overwrite check (`--force`) looks at your personal config wherever ttt keeps it. Its git check requires every ttt file inside the checkout except `.ttt/project.toon` to be ignored. The decision record keeps the workspace and personal folders that ttt reports.
+
 ## 0.3.0
 
 - In a project with no ttt workspace and no recorded decision, the agent asks you once whether you want ticket tracking: GitHub or GitLab issues, Linear, Trello, a local ttt board, or none. Your answer is stored per project in `~/.pi/agent/team-work/projects.json`, outside the repository, and later sessions don't ask again. Subagents and non-interactive runs are never asked.

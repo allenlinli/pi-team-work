@@ -32,7 +32,7 @@ export const DESCRIPTION = [
 	"action=pickup is read-only: the latest handoff and whether its head and reviewed head are still origin/<branch> after a fetch; it claims nothing.",
 	"action=close completes the ticket: one a local work order holds closes only from the copy that writes the order (`ttt order close --merged <mergedSha>`), else it refuses and names who writes it; a standalone ticket closes with `ttt done -m <message>`.",
 	"Never close tickets from a todo list or a status board, and never use gh/glab issue commands for these steps.",
-	"Project actions (no ticket): action=setup runs `ttt init` non-interactively in the checkout for the source the user chose (github, gitlab, linear, trello, or local); it shows the user the exact options (source, repo, user, labels, auth) and runs only when they confirm, then records the project as configured.",
+	"Project actions (no ticket): action=setup runs `ttt init` non-interactively in the checkout for the source the user chose (github, gitlab, linear, trello, or local); it shows the user the exact options (source, repo, user, labels, auth, and with ttt >= 3.21 whether project settings are shared: shareProject, default false) and runs only when they confirm, then records the project as configured.",
 	"On GitHub or GitLab a setup without labels runs nothing and returns the repo's existing labels with proposed names in their style: let the user bind existing labels or create new ones (createLabels: true, ttt >= " +
 		LABELS_TTT +
 		"), then call setup again with labels. Never pass a token value: auth token takes the variable's name in tokenEnv; Linear and Trello keys come from the environment.",
