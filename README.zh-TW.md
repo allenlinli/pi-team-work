@@ -24,6 +24,8 @@ ttt 支援的來源都能用：GitHub 與 GitLab issue、Linear、Trello，以�
 | `pickup` | 讀取最新一則交接，fetch 它的分支，說明交接裡的 head 和審查過的 head 是否仍是 `origin/<branch>`，或之後多了幾個 commit。 | 認領、留言或寫入工單系統。 |
 | `close` | 本機工作單裡的工單用 `ttt order close --merged <sha>` 關閉，而且只能從負責寫這張工作單的那一份執行。獨立工單用 `ttt done -m <message>` 關閉。 | 從已經把工作單交出去的那一份關閉工作單裡的工單。 |
 
+用 `start` 的結果建立 todo 時，把種子裡的 `metadata` 原樣傳給 `todo create`。有 `metadata.ticket` 就表示這筆 todo 綁定工單，值是 ttt 回傳的工單編號。若 ttt 提供追蹤系統名稱，會一併寫入 `metadata.ticketSource`。標題只供閱讀，工具不應依賴它的格式。
+
 ## 交接
 
 agent 在工單完成前停下時，會帶著這個 session 查證過的東西呼叫 `handoff`：

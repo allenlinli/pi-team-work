@@ -16,6 +16,7 @@ export interface StartParams {
 }
 
 export interface TodoSeed {
+	metadata: { ticket: string; ticketSource?: string };
 	subject: string;
 	description: string;
 	anchor: string;
@@ -26,10 +27,12 @@ export const ANCHOR_PLACEHOLDER = "<replace: the command or observation that pro
 
 const DESCRIPTION_LIMIT = 1500;
 
-export function todoSeed(ticket: TicketInfo, handoff: Handoff | undefined): TodoSeed {
+export function todoSeed(ticket: TicketInfo, handoff: Handoff | undefined, workspaceSource?: string): TodoSeed {
+	const source = ticket.ticketSource ?? workspaceSource;
 	const description = ticket.description.trim();
 	const scope = description.length > DESCRIPTION_LIMIT ? `${description.slice(0, DESCRIPTION_LIMIT)}…` : description;
 	return {
+		metadata: { ticket: ticket.id, ...(source && ["linear", "trello", "github", "gitlab", "local"].includes(source) ? { ticketSource: source } : {}) },
 		subject: `${ticket.id}: ${ticket.title}`,
 		description: [ticket.url, scope || "(the ticket has no description)"].filter(Boolean).join("\n\n"),
 		anchor: ANCHOR_PLACEHOLDER,
@@ -37,7 +40,7 @@ export function todoSeed(ticket: TicketInfo, handoff: Handoff | undefined): Todo
 	};
 }
 
-export async function start(ttt: Ttt, params: StartParams): Promise<ActionResult> {
+export async function start(ttt: Ttt, params: StartParams, workspaceSource?: string): Promise<ActionResult> {
 	if (params.project && !params.order) throw new TeamWorkRefusal("start: project goes with order (order: auto).");
 	const doc = await readTicket(ttt, params.ticket);
 	const id = doc.ticket.id;
@@ -53,7 +56,7 @@ export async function start(ttt: Ttt, params: StartParams): Promise<ActionResult
 		);
 	}
 	const latest = doc.handoffs[0];
-	const seed = todoSeed(doc.ticket, latest);
+	const seed = todoSeed(doc.ticket, latest, workspaceSource);
 	const text = [
 		`Claimed ${id}.`,
 		"",
@@ -63,7 +66,7 @@ export async function start(ttt: Ttt, params: StartParams): Promise<ActionResult
 		"",
 		`ttt claim said:\n${tail(claimOutput)}`,
 		"",
-		"Todo seed (add it with your todo tool and replace the anchor placeholder; team_work writes no todo):",
+		"Todo seed (create the todo with this metadata unchanged and replace the anchor placeholder; team_work writes no todo):",
 		JSON.stringify(seed, null, 2),
 	].join("\n");
 	return {

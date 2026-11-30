@@ -20,7 +20,7 @@ export const TOOL_NAME = "team_work";
 
 export const DESCRIPTION = [
 	`Work a tracker ticket (GitHub, GitLab, Linear, Trello, or a local board) through ttt (team-toon-tack >= ${REQUIRED_TTT}), run in the current ttt workspace.`,
-	"action=start reads the ticket at its source with its latest handoff, then claims it with `ttt claim` (order and project put the claim in a work order); it returns a todo seed for you to add with your todo tool, and a refused claim is reported, never retried.",
+	"action=start reads the ticket at its source with its latest handoff, then claims it with `ttt claim` (order and project put the claim in a work order); it returns a todo seed for you to add with your todo tool, passing its metadata unchanged to todo create, and a refused claim is reported, never retried.",
 	"action=handoff has ttt build and verify a handoff comment (head = origin/<branch>, reviewed head and test runs on that head or its ancestors, PR, order), shows it to the user, and posts it only when the user confirms; without a UI it returns the preview and posts nothing. Pass only evidence you ran: verified commits, test runs, review verdicts, blockers, and one next step.",
 	"action=pickup is read-only: the latest handoff and whether its head and reviewed head are still origin/<branch> after a fetch; it claims nothing.",
 	"action=close completes the ticket: one a local work order holds closes only from the copy that writes the order (`ttt order close --merged <mergedSha>`), else it refuses and names who writes it; a standalone ticket closes with `ttt done -m <message>`.",
@@ -108,7 +108,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 				let result: ActionResult;
 				switch (params.action) {
 					case "start":
-						result = await start(ttt, params);
+						result = await start(ttt, params, checked.get(ctx.cwd)?.workspace?.source);
 						break;
 					case "handoff":
 						required(params, ["branch", "head", "next"]);

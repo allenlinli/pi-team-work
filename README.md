@@ -24,6 +24,8 @@ Run pi in a folder that holds a ttt workspace (`ttt init`), inside a clone of th
 | `pickup` | Reads the latest handoff, fetches its branch, and says whether the handoff's head and reviewed head are still `origin/<branch>`, or how many commits came after. | Claims, comments, or writes to the tracker. |
 | `close` | A ticket in a local work order closes with `ttt order close --merged <sha>`, only from the copy that writes the order. A standalone ticket closes with `ttt done -m <message>`. | Closes an order's ticket from a copy that handed the order off. |
 
+When creating a todo from `start`, pass the seed’s `metadata` unchanged to `todo create`. `metadata.ticket` marks a ticket-bound todo and holds the exact ID returned by ttt. If ttt identifies the tracker, `metadata.ticketSource` names it. The subject is for display; its format is not a contract.
+
 ## The handoff
 
 When the agent stops before a ticket is done, it calls `handoff` with what it verified this session:

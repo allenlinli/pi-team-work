@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { encode } from "@toon-format/toon";
 import { ANCHOR_PLACEHOLDER } from "../src/actions/start.ts";
 import { parseTicketDoc } from "../src/ticket.ts";
-import { CAPS, FIXTURES, fakeTtt, gitRepo, handoffBlock, loadPi, type Rule, showToon } from "./helpers.ts";
+import { CAPS, FIXTURES, fakeTtt, gitRepo, handoffBlock, loadPi, type Rule, capsToon, showToon } from "./helpers.ts";
 
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), "utf8");
 
@@ -26,11 +26,26 @@ test("start reads the ticket, claims it, and returns the latest handoff and a to
 	assert.match(text, /next: Newest step/);
 	assert.match(text, /ttt claim said:\n✅ Claimed SKALD-42/);
 	assert.deepEqual(details.todoSeed, {
+		metadata: { ticket: "SKALD-42", ticketSource: "github" },
 		subject: "SKALD-42: Fix the dice roller",
 		description: "https://github.com/wayne930242/skald/issues/42\n\nThe roller drops modifiers.",
 		anchor: ANCHOR_PLACEHOLDER,
 		next: "Newest step",
 	});
+});
+
+test("start binds the todo to the tracker named by ttt", async () => {
+	const caps = { ...CAPS, stdout: capsToon({ workspace: { source: "local" } }) };
+	const fake = fakeTtt([caps, { match: ["show"], stdout: fixture("show-skald-42.toon") }, { match: ["claim"], stdout: "Claimed" }]);
+	const { details } = await loadPi(fake.env).call({ action: "start", ticket: "42" });
+	assert.deepEqual((details.todoSeed as { metadata: unknown }).metadata, { ticket: "SKALD-42", ticketSource: "github" });
+});
+
+test("start omits ticketSource for an unrecognized tracker", async () => {
+	const caps = { ...CAPS, stdout: capsToon({ sources: ["custom"], workspace: { source: "custom" } }) };
+	const fake = fakeTtt([caps, { match: ["show"], stdout: showToon() }, { match: ["claim"], stdout: "Claimed" }]);
+	const { details } = await loadPi(fake.env).call({ action: "start", ticket: "42" });
+	assert.deepEqual((details.todoSeed as { metadata: unknown }).metadata, { ticket: "SKALD-42" });
 });
 
 test("a refused claim is reported with ttt's reason and never retried", async () => {

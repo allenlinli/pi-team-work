@@ -31,6 +31,7 @@ export interface Handoff {
 
 export interface TicketInfo {
 	id: string;
+	ticketSource?: string;
 	title: string;
 	status: string;
 	state: string;
@@ -89,9 +90,11 @@ export function parseTicketDoc(raw: string): TicketDoc | undefined {
 	}
 	if (!isRecord(doc) || !isRecord(doc.ticket) || typeof doc.ticket.id !== "string") return undefined;
 	const t = doc.ticket;
+	const provider = isRecord(t.ref) ? t.ref.provider : undefined;
 	return {
 		ticket: {
 			id: t.id as string,
+			...(typeof provider === "string" && provider ? { ticketSource: provider } : {}),
 			title: text(t.title),
 			status: text(t.status),
 			state: text(t.state),
