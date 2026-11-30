@@ -420,3 +420,60 @@ test("the label step offers the token variables already set for token auth", asy
 	assert.doesNotMatch(text, /secretvalue/);
 	assert.deepEqual(details.tokenEnvChoices, ["GITHUB_TOKEN"]);
 });
+
+// ---- F005: Trello's board and member are resolved through ttt and shown before the confirmation
+
+const TRELLO_ENV = { TRELLO_API_KEY: "k-test", TRELLO_TOKEN: "t-test" };
+const INIT_HELP_RESOLVE = `${INIT_HELP_320}  --resolve   Resolve the board and member, write nothing\n`;
+const RESOLVED = JSON.stringify({ board: { id: "5f1b2c", name: "Skald Dev" }, member: { id: "m77", username: "wayne930242", fullName: "Wei Hung" } });
+
+test("Trello setup needs both the board and the member", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_RESOLVE }], TRELLO_ENV);
+	const repo = gitRepo();
+	await assert.rejects(pi.call({ action: "setup", source: "trello", team: "Skald Dev" }, { cwd: repo.work, answer: true }), /Trello needs team \(the board\) and user \(the member\)/);
+	await assert.rejects(pi.call({ action: "setup", source: "trello", user: "wayne930242" }, { cwd: repo.work, answer: true }), /Trello needs team/);
+	assert.deepEqual(fake.work().filter((argv) => !argv.includes("--help")), []);
+});
+
+test("Trello setup on a ttt without init --resolve refuses naming 3.20.0", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }], TRELLO_ENV);
+	const repo = gitRepo();
+	await assert.rejects(pi.call({ action: "setup", source: "trello", team: "Skald Dev", user: "wayne930242" }, { cwd: repo.work, answer: true }), /needs ttt ≥3\.20\.0/);
+	assert.deepEqual(fake.work().filter((argv) => !argv.includes("--help")), []);
+});
+
+test("a Trello board or member that matches none is refused with ttt's candidates, before any confirmation", async () => {
+	const { fake, pi } = setupPi(
+		[
+			{ match: ["init", "--help"], stdout: INIT_HELP_RESOLVE },
+			{ match: ["init", "--resolve"], code: 1, stderr: 'Error: no board named "Skald Dve". Boards: Skald Dev, Personal\n' },
+			{ match: ["init"], stdout: "ok" },
+		],
+		TRELLO_ENV,
+	);
+	const repo = gitRepo();
+	await assert.rejects(pi.call({ action: "setup", source: "trello", team: "Skald Dve", user: "wayne930242" }, { cwd: repo.work, answer: true }), /Boards: Skald Dev, Personal/);
+	assert.equal(pi.confirms.length, 0);
+	assert.deepEqual(initCalls(fake.work()).filter((argv) => !argv.includes("--resolve")), []);
+	assert.equal(readDecision(fake.env, repo.work), undefined);
+});
+
+test("Trello setup shows the resolved board and member ids, then runs init with the exact names", async () => {
+	const { fake, pi } = setupPi(
+		[{ match: ["init", "--help"], stdout: INIT_HELP_RESOLVE }, { match: ["init", "--resolve"], stdout: RESOLVED }, { match: ["init"], stdout: "ok" }],
+		TRELLO_ENV,
+	);
+	const repo = gitRepo();
+	writeFileSync(join(repo.work, ".gitignore"), ".ttt/\n");
+	await pi.call({ action: "setup", source: "trello", team: "skald dev", user: "WAYNE930242" }, { cwd: repo.work, answer: true });
+	assert.deepEqual(initCalls(fake.work()), [
+		["init", "--source", "trello", "--team", "skald dev", "--user", "WAYNE930242", "--resolve", "--json"],
+		["init", "--source", "trello", "-y", "--team", "Skald Dev", "--user", "wayne930242"],
+	]);
+	const message = pi.confirms[0]?.message ?? "";
+	assert.match(message, /Board: Skald Dev \(id 5f1b2c\)/);
+	assert.match(message, /Member: Wei Hung \(@wayne930242, id m77\)/);
+	const record = readDecision(fake.env, repo.work);
+	assert.deepEqual(record?.state === "configured" ? [record.source, record.target] : [], ["trello", "5f1b2c"]);
+	assert.ok(!JSON.stringify(fake.work()).includes("t-test"), "no key or token in argv");
+});

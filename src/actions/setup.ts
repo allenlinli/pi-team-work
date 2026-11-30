@@ -16,7 +16,7 @@ import { readDecision, today, writeDecision } from "../decisions.ts";
 import { candidates, type ExistingLabel, type LabelRole, normalizeColor, propose, readForgeLabels, ROLE_TITLES, sameLabel } from "../labels.ts";
 import type { SetupLabelParam, TeamWorkParams } from "../params.ts";
 import { type Project, workspaceDir } from "../project.ts";
-import { TeamWorkRefusal, type Ttt, UPGRADE } from "../ttt.ts";
+import { outputOf, TeamWorkRefusal, type Ttt, UPGRADE } from "../ttt.ts";
 import type { Confirmer } from "./handoff.ts";
 import { type ActionResult, tail } from "./types.ts";
 
@@ -209,8 +209,69 @@ async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, ini
 	return { source, argv, summary, target, labels, styleAfter, json };
 }
 
+interface TrelloResolved {
+	board: { id: string; name: string };
+	member: { id: string; username: string; fullName?: string };
+}
+
+function parseResolved(stdout: string): TrelloResolved | undefined {
+	let doc: unknown;
+	try {
+		doc = JSON.parse(stdout.slice(Math.max(0, stdout.indexOf("{"))));
+	} catch {
+		return undefined;
+	}
+	const d = doc as { board?: Record<string, unknown>; member?: Record<string, unknown> } | null;
+	const { board, member } = d ?? {};
+	if (typeof board?.id !== "string" || typeof board.name !== "string" || typeof member?.id !== "string" || typeof member.username !== "string") return undefined;
+	return {
+		board: { id: board.id, name: board.name },
+		member: { id: member.id, username: member.username, ...(typeof member.fullName === "string" ? { fullName: member.fullName } : {}) },
+	};
+}
+
+/**
+ * Trello: the board and member the user named are resolved first with ttt's
+ * read-only `init --resolve --json`, so the confirmation shows their ids and a
+ * name that matches nothing is refused instead of falling back to the first.
+ */
+async function planTrello(params: TeamWorkParams, vars: NodeJS.ProcessEnv, ttt: Ttt, initHelp: string): Promise<Plan> {
+	if (params.labels || params.createLabels) throw new TeamWorkRefusal("setup: labels and createLabels are for GitHub and GitLab, not trello.");
+	if (params.auth || params.tokenEnv) throw new TeamWorkRefusal("setup: auth and tokenEnv are for GitHub and GitLab, not trello.");
+	if (!params.team?.trim() || !params.user?.trim()) {
+		throw new TeamWorkRefusal("setup of Trello needs team (the board) and user (the member), as the user named them: ttt would otherwise pick the first. Nothing ran.");
+	}
+	checkArg("team", params.team);
+	checkArg("user", params.user);
+	if (!vars.TRELLO_API_KEY?.trim() || !vars.TRELLO_TOKEN?.trim()) {
+		throw new TeamWorkRefusal(
+			"setup of Trello reads TRELLO_API_KEY and TRELLO_TOKEN from pi's environment, and at least one is not set. Have the user store them with your secret tool, never in a tool argument, then restart pi and call setup again. Nothing ran.",
+		);
+	}
+	if (!initHelp.includes("--resolve")) throw needs320("Setting up Trello (ttt init --resolve, which checks the board and member before writing)");
+	const resolve = await ttt.run(["init", "--source", "trello", "--team", params.team, "--user", params.user, "--resolve", "--json"]);
+	if (resolve.code !== 0) throw new TeamWorkRefusal(`ttt could not resolve the Trello board or member; nothing ran: ${outputOf(resolve)}`);
+	const found = parseResolved(resolve.stdout);
+	if (!found) throw new TeamWorkRefusal("ttt init --resolve --json printed no board and member this package can read; nothing ran.");
+	const { board, member } = found;
+	return {
+		source: "trello",
+		argv: ["init", "--source", "trello", "-y", "--team", board.name, "--user", member.username],
+		summary: [
+			"Source: trello",
+			`Board: ${board.name} (id ${board.id})`,
+			`Member: ${member.fullName ? `${member.fullName} (@${member.username}, id ${member.id})` : `@${member.username} (id ${member.id})`}`,
+			"Auth: TRELLO_API_KEY and TRELLO_TOKEN from the environment",
+		],
+		target: board.id,
+		labels: [],
+		styleAfter: [],
+		json: false,
+	};
+}
+
 function planOther(params: TeamWorkParams, env: NodeJS.ProcessEnv): Plan {
-	const source = params.source as "local" | "linear" | "trello";
+	const source = params.source as "local" | "linear";
 	if (params.labels || params.createLabels) throw new TeamWorkRefusal(`setup: labels and createLabels are for GitHub and GitLab, not ${source}.`);
 	if (params.auth || params.tokenEnv) throw new TeamWorkRefusal(`setup: auth and tokenEnv are for GitHub and GitLab, not ${source}.`);
 	checkArg("team", params.team);
@@ -220,17 +281,12 @@ function planOther(params: TeamWorkParams, env: NodeJS.ProcessEnv): Plan {
 			"setup of Linear reads its key from LINEAR_API_KEY (or LINEAR_ACCESS_TOKEN) in pi's environment, which is not set. Have the user store the key with your secret tool into their shell profile or .ttt/.env, never in a tool argument, then restart pi and call setup again. Nothing ran.",
 		);
 	}
-	if (source === "trello" && (!env.TRELLO_API_KEY?.trim() || !env.TRELLO_TOKEN?.trim())) {
-		throw new TeamWorkRefusal(
-			"setup of Trello reads TRELLO_API_KEY and TRELLO_TOKEN from pi's environment, and at least one is not set. Have the user store them with your secret tool, never in a tool argument, then restart pi and call setup again. Nothing ran.",
-		);
-	}
 	const argv = ["init", "--source", source, "-y", ...(params.team ? ["--team", params.team] : []), ...(params.user ? ["--user", params.user] : [])];
 	const summary = [
 		`Source: ${source === "local" ? "local board (.ttt/local, no account)" : source}`,
-		`${source === "local" ? "Board key" : source === "linear" ? "Team" : "Board"}: ${params.team ?? (source === "local" ? "the folder name upper-cased" : "ttt's default")}`,
+		`${source === "local" ? "Board key" : "Team"}: ${params.team ?? (source === "local" ? "the folder name upper-cased" : "ttt's default")}`,
 		`User: ${params.user ?? (source === "local" ? "your OS user name" : "ttt's default")}`,
-		...(source === "local" ? [] : [`Auth: ${source === "linear" ? "LINEAR_API_KEY" : "TRELLO_API_KEY and TRELLO_TOKEN"} from the environment`]),
+		...(source === "local" ? [] : ["Auth: LINEAR_API_KEY from the environment"]),
 	];
 	return { source, argv, summary, ...(params.team ? { target: params.team } : {}), labels: [], styleAfter: [], json: false };
 }
@@ -287,7 +343,12 @@ export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<Ac
 	const ttt = deps.ttt(project.checkout, pinned);
 	const help = await ttt.run(["init", "--help"]);
 	const initHelp = help.stdout + help.stderr;
-	const planned = params.source === "github" || params.source === "gitlab" ? await planForge(params, project, ttt, initHelp, deps.env) : planOther(params, deps.env);
+	const planned =
+		params.source === "github" || params.source === "gitlab"
+			? await planForge(params, project, ttt, initHelp, deps.env)
+			: params.source === "trello"
+				? await planTrello(params, deps.env, ttt, initHelp)
+				: planOther(params, deps.env);
 	if (!("argv" in planned)) return planned;
 	const plan = planned;
 
