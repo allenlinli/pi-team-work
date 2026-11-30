@@ -336,6 +336,11 @@ export interface SetupDeps {
 export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<ActionResult> {
 	if (!params.source) throw new TeamWorkRefusal("setup needs source: github, gitlab, linear, trello, or local.");
 	const project = await deps.project(deps.cwd);
+	if (project.mismatch) {
+		throw new TeamWorkRefusal(
+			`setup: git reports ${project.mismatch} as the top folder, but the folder holding .git is ${project.checkout} (core.worktree or GIT_WORK_TREE redirects git). Fix that, then call setup again; nothing ran.`,
+		);
+	}
 	// One workspace, resolved as ttt resolves it, for the preview, the overwrite check, the run, and the record.
 	const workspace = workspaceDir(deps.env, project.checkout, false) ?? { dir: join(project.checkout, ".ttt"), via: "folder" as const };
 	const pinned: NodeJS.ProcessEnv = { ...deps.env, TOON_DIR: workspace.dir };

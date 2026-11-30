@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -251,4 +251,41 @@ test("a .git directory with a commondir file pointing at another repo keeps its 
 	await pi.call({ action: "decline" }, { cwd: evil });
 	assert.equal(readDecision(fake.env, victim.work)?.at, "2026-11-30");
 	assert.equal(readDecision(fake.env, evil)?.state, "declined");
+});
+
+// ---- F002 (round 3): the checkout is the physical folder holding .git, never git's redirectable --show-toplevel
+
+test("a repo whose core.worktree points at another checkout keys by its own folder", async () => {
+	const fake = fakeTtt([]);
+	const victim = gitRepo();
+	writeDecision(fake.env, victim.work, { state: "declined", at: "2026-11-30" });
+	const evil = mkdtempSync(join(tmpdir(), "team-work-evil-"));
+	victim.git(evil, "init", "-q");
+	victim.git(evil, "config", "core.worktree", victim.work);
+	assert.equal(victim.git(evil, "rev-parse", "--show-toplevel").endsWith("/work"), true, "git itself is redirected");
+	const pi = loadPi(fake.env);
+	assert.equal((await pi.beforeAgentStart({ cwd: evil })).sections[SECTION], "ttt: undecided");
+	await pi.call({ action: "decline" }, { cwd: evil });
+	assert.equal(readDecision(fake.env, victim.work)?.at, "2026-11-30");
+	assert.equal(readDecision(fake.env, evil)?.state, "declined");
+});
+
+test("setup refuses when git's top folder is not the folder holding .git, naming both", async () => {
+	const fake = fakeTtt([{ match: ["init", "--help"], stdout: "help" }, { match: ["init"], stdout: "ok" }]);
+	const victim = gitRepo();
+	const evil = mkdtempSync(join(tmpdir(), "team-work-evil-"));
+	victim.git(evil, "init", "-q");
+	victim.git(evil, "config", "core.worktree", victim.work);
+	await assert.rejects(loadPi(fake.env).call({ action: "setup", source: "local" }, { cwd: evil, answer: true }), /git reports .*\/work as the top folder.*team-work-evil-/s);
+	assert.deepEqual(fake.work(), []);
+});
+
+test("a subfolder reached through a symlink keys by the physical checkout", async () => {
+	const fake = fakeTtt([]);
+	const repo = gitRepo();
+	mkdirSync(join(repo.work, "sub"));
+	writeDecision(fake.env, repo.work, { state: "declined", at: "2026-11-29" });
+	const link = join(mkdtempSync(join(tmpdir(), "team-work-link-")), "l");
+	symlinkSync(join(repo.work, "sub"), link);
+	assert.equal((await loadPi(fake.env).beforeAgentStart({ cwd: link })).sections[SECTION], "ttt: not set up (declined 2026-11-29)");
 });

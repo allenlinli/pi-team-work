@@ -25,6 +25,8 @@ export interface Project {
 	checkout: string;
 	git: boolean;
 	remote?: Remote;
+	/** git's --show-toplevel when it is not the physical checkout. */
+	mismatch?: string;
 }
 
 function git(cwd: string, args: string[]): Promise<string | undefined> {
@@ -85,14 +87,36 @@ export function verifiedMain(top: string, common: string): string | undefined {
 	}
 }
 
+/** The nearest physical folder, from the real `cwd` up, that holds `.git` (a directory or a worktree's file). */
+export function physicalCheckout(cwd: string): string | undefined {
+	let dir = real(cwd) ?? resolve(cwd);
+	for (;;) {
+		if (existsSync(join(dir, ".git"))) return dir;
+		const parent = dirname(dir);
+		if (parent === dir) return undefined;
+		dir = parent;
+	}
+}
+
+/**
+ * The checkout is the physical folder holding `.git` above the real `cwd`.
+ * git's `--show-toplevel` must agree: `core.worktree` or `GIT_WORK_TREE` can
+ * redirect it to another project, so on a mismatch the folder keys by itself
+ * and `mismatch` names git's answer (setup refuses then).
+ */
 export async function resolveProject(cwd: string): Promise<Project> {
-	const top = await git(cwd, ["rev-parse", "--show-toplevel"]);
-	if (!top) return { key: projectKey(cwd), checkout: projectKey(cwd), git: false };
-	const common = await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-	const main = (common && verifiedMain(top, common)) ?? top;
-	const url = await git(cwd, ["remote", "get-url", "origin"]);
+	const physical = physicalCheckout(cwd);
+	if (!physical) return { key: projectKey(cwd), checkout: projectKey(cwd), git: false };
+	const top = await git(physical, ["rev-parse", "--show-toplevel"]);
+	const realTop = top ? real(top) : undefined;
+	if (realTop !== physical) {
+		return { key: physical, checkout: physical, git: true, mismatch: top ?? "(no top folder)" };
+	}
+	const common = await git(physical, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+	const main = (common && verifiedMain(physical, common)) ?? physical;
+	const url = await git(physical, ["remote", "get-url", "origin"]);
 	const remote = url ? parseRemote(url) : undefined;
-	return { key: projectKey(main), checkout: projectKey(top), git: true, ...(remote ? { remote } : {}) };
+	return { key: projectKey(main), checkout: physical, git: true, ...(remote ? { remote } : {}) };
 }
 
 export interface WorkspaceDir {
