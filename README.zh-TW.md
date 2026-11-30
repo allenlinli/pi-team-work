@@ -34,14 +34,16 @@ ttt 支援的來源都能用：GitHub 與 GitLab issue、Linear、Trello，以�
 setup 在 checkout 的最上層資料夾以非互動模式執行 `ttt init`。
 工作區寫在 ttt 自己會放的地方：有設 `$TOON_DIR` 或 `$LINEAR_TOON_DIR` 就用它，並以 session 資料夾為基準解析；否則是 checkout 裡的 `.ttt`。確認畫面會顯示這個絕對路徑，覆寫檢查、執行、紀錄、狀態列和之後每一次 ttt 呼叫都用同一個路徑。
 執行前會跳出對話框，列出每一個選項：來源、repo、使用者、標籤和驗證方式。
+setup 從 `ttt --version` 得知安裝的 ttt 支援哪些功能；每個版本都在取鎖、載入 `.env` 或準備 Linear OAuth 之前就回答這個指令。在你確認之前，其他會執行的只有 `ttt config paths`（3.21 起，離線）、forge 的標籤清單，以及 Trello 的唯讀解析。
+每個值都先去掉頭尾空白再檢查。以 `-` 開頭或含控制字元的值會被拒絕，而且不複述。ttt（以及 gh、glab）拿到的每個值都是單一的 `--flag=value` 參數，所以沒有任何值會變成另一個旗標。
 你確認了才執行。沒有 UI 時只回傳預覽，什麼都不跑。
 用 ttt 3.21 以上時，對話框還會顯示個人設定放在哪裡（使用者設定資料夾，例如 `~/.config/ttt/projects/<hash>/`），以及專案設定要不要共用。共用會寫出 `.ttt/project.toon`，讓團隊提交進 repo。預設不共用，要共用得明說（`shareProject: true`），而 setup 一律明確傳 `--share-project` 或 `--no-share-project`。已經共用的專案維持共用：ttt 無法取消共用，所以在這種專案裡 setup 會拒絕 `shareProject: false`。
 
-如果 clone 下來的 repo 裡，團隊已經共用了 `.ttt/project.toon`，agent 只會提議設定你的個人部分，不走完整流程：來源、目標和標籤都是團隊的。這時 setup 不必給來源或標籤，它執行 ttt 的個人 init，只帶你的使用者和驗證方式（`tokenEnv` 檢查和完整流程一樣），再加上共用的目標，讓 ttt 記下這是你確認過的。它不傳任何標籤、key 或共用旗標。執行前，對話框會顯示共用的目標，以及確認之後你的憑證會送往哪個主機。ttt 會拒絕的 `project.toon`，這裡也拒絕。Trello 需要 `user`（成員），ttt 只接受完全相符的成員，否則拒絕。
+如果 clone 下來的 repo 裡，團隊已經共用了 `.ttt/project.toon`，agent 只會提議設定你的個人部分，不走完整流程：來源、目標和標籤都是團隊的。這時 setup 不必給來源或標籤，它執行 ttt 的個人 init，只帶你的使用者和驗證方式（`tokenEnv` 檢查和完整流程一樣），再加上共用的目標，讓 ttt 記下這是你確認過的。它不傳任何標籤、key 或共用旗標。執行前，對話框會顯示共用的目標，以及確認之後你的憑證會送往哪個主機。ttt 會拒絕的 `project.toon`，這裡也拒絕。Trello 需要 `user`（成員），ttt 只接受完全相符的成員，否則拒絕。共用的 Linear 團隊或 Trello 看板需要 ttt 3.21.1 以上，因為 3.21.0 不會拿它們跟你確認的目標比對；GitHub 或 GitLab 目標只需 3.21.0。
 參數裡從不放 token：token 驗證只傳變數名稱，Linear 和 Trello 的金鑰從環境變數讀。
 變數名稱的檢查和 ttt 一樣嚴格，而且必須是 pi 環境裡已經設定的變數。輸入和某個憑證變數的值相同時會被拒絕。拒絕訊息從不複述輸入，只列出已經設定的 token 變數名稱。
 Trello 要指定看板和成員。確認之前，setup 會先透過 ttt（`ttt init --resolve`）找出兩者並顯示它們的 id。找不到的名稱直接拒絕，絕不退回第一個看板或成員。之後 init 以確認過的 id（`--team-id`、`--user-id`）執行，所以確認之後看板改名，也改變不了設定的是哪一個。
-`ttt init` 之後，setup 會問 ttt 檔案落在哪裡，並檢查 checkout 裡除了 `.ttt/project.toon` 以外的 ttt 檔案都被 git 忽略：個人設定、任何 `.env`、快取和 cycle。共用的 `project.toon` 可以提交。紀錄會存下工作區資料夾；用 ttt 3.21 時也存下個人設定資料夾。
+`ttt init` 之後，setup 會問 ttt 檔案落在哪裡，並檢查 checkout 裡的 ttt 檔案都被 git 忽略：個人設定、任何 `.env`、快取和 cycle，專案沒有共用時還包括 `.ttt/project.toon`。共用的 `project.toon` 可以提交。紀錄會存下工作區資料夾；用 ttt 3.21 時也存下個人設定資料夾。
 
 在 GitHub 和 GitLab 上，認領和送審需要 In Progress 與 In Review 兩個標籤。
 第一次呼叫 setup 什麼都不跑，只列出 repo 現有的標籤。agent 會照 repo 原本的命名方式提議新名稱，必要時附上顏色，例如在 `type: bug` 旁邊提議 `status: in progress`。
@@ -59,7 +61,7 @@ ttt: not set up (declined 2026-11-30)
 ttt: undecided
 ```
 
-這一行只從本機檔案和決定紀錄組出來，不連網路。ttt 3.21 把檔案拆開放：`.ttt/project.toon`（共用時）、`cache.toon` 和 `cycle.toon` 留在 repo，你的 `config.toon` 和 `local.toon` 放在使用者設定資料夾。套件透過 `ttt config paths --json` 得知它們的位置，這個指令只讀本機檔案。每個資料夾只跑一次；只有工作區、`TOON_DIR`、`TTT_CONFIG_HOME` 或 `.ttt` 的檔案配置變了才再跑，絕不每回合都跑。沒有 `.ttt` 的資料夾，狀態列從不執行 ttt。較舊的 ttt，或還是舊配置的工作區，直接讀 `.ttt/`。
+這一行只從本機檔案和決定紀錄組出來，不連網路。ttt 3.21 把檔案拆開放：`.ttt/project.toon`（共用時）、`cache.toon` 和 `cycle.toon` 留在 repo，你的 `config.toon` 和 `local.toon` 放在使用者設定資料夾。套件透過 `ttt config paths --json` 得知它們的位置，這個指令只讀本機檔案，而且只在 `ttt --version` 回報 3.21 以上時才問。這兩個指令每個資料夾只跑一次，絕不每回合都跑。只有下列任一項改變時才再跑：工作區、ttt 執行檔（換了一個，或同一個升級了）、`TOON_DIR`、`TTT_CONFIG_HOME`，或 `.ttt` 與個人資料夾裡決定檔案配置的檔案。跑過的 setup 也會清掉先前記下的結果。沒有 `.ttt` 的資料夾，狀態列從不執行 ttt。較舊的 ttt，或還是舊配置的工作區，直接讀 `.ttt/`。
 讀到共用專案、卻缺個人設定時，會顯示 `you: not set up (run ttt init)`。內容變了，pi 才更新提示詞。
 subagent 不會拿到狀態列，也從不被問。非互動執行會拿到狀態列，但從不被問。
 

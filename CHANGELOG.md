@@ -2,11 +2,12 @@
 
 ## 0.4.0
 
-- The status line reads ttt 3.21's layout, where personal `config.toon` and `local.toon` live in the user config folder and the repo's `.ttt/` keeps `project.toon` (when shared), `cache.toon`, and `cycle.toon`. It asks `ttt config paths --json` where the files are once per folder, and again only when the workspace, `TOON_DIR`, `TTT_CONFIG_HOME`, or the layout changes, never every turn. A shared `project.toon` gives the source, target, and team; your `local.toon` gives the user. An older ttt or a legacy `.ttt/` layout is read as before.
+- The status line reads ttt 3.21's layout, where personal `config.toon` and `local.toon` live in the user config folder and the repo's `.ttt/` keeps `project.toon` (when shared), `cache.toon`, and `cycle.toon`. It asks `ttt config paths --json` where the files are, only when `ttt --version` reports 3.21 or later, and at most once per folder. It asks again only when the workspace, the ttt binary, `TOON_DIR`, `TTT_CONFIG_HOME`, or the layout in `.ttt` or your personal folder changes, or after a setup ran; never every turn. A shared `project.toon` gives the source, target, and team; your `local.toon` gives the user. An older ttt or a legacy `.ttt/` layout is read as before.
 - setup shows where your personal settings go and whether project settings are shared, and passes `--share-project` or `--no-share-project` (ttt 3.21). Settings stay local unless you set `shareProject: true`; an already shared project stays shared.
-- In a clone whose team shared `.ttt/project.toon`, the agent offers only your personal setup. setup then runs ttt's personal init with your user and auth plus the shared target for ttt's pin, and passes no label, key, or share flag. The confirmation names the target and the host your credentials go to.
+- In a clone whose team shared `.ttt/project.toon`, the agent offers only your personal setup. setup then runs ttt's personal init with your user and auth plus the shared target for ttt's pin, and passes no label, key, or share flag. The confirmation names the target and the host your credentials go to. A shared Linear team or Trello board needs ttt 3.21.1.
 - The local board key in setup's confirmation now matches what ttt makes: the first three letters of the folder name, an existing board's key, or the key you named.
-- setup's overwrite check (`--force`) looks at your personal config wherever ttt keeps it. Its git check requires every ttt file inside the checkout except `.ttt/project.toon` to be ignored. The decision record keeps the workspace and personal folders that ttt reports.
+- setup's overwrite check (`--force`) looks at your personal config wherever ttt keeps it. Its git check requires every ttt file inside the checkout to be ignored, `.ttt/project.toon` too unless the project is shared.
+- setup reads ttt's features from `ttt --version`, never from `init --help`, which loads `.env` and prepares Linear OAuth. Every value is trimmed and checked first, then passed as a single `--flag=value`. The decision record keeps the workspace and personal folders that ttt reports.
 
 ## 0.3.0
 
