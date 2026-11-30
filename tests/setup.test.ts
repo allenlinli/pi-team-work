@@ -576,3 +576,39 @@ test("labels runs ttt with the session-resolved TOON_DIR", async () => {
 	assert.ok(fake.calls().every((c) => c.toonDir === join(realpathSync(dir), "rel", "ws") || c.toonDir === join(dir, "rel", "ws")), JSON.stringify(fake.calls().map((c) => c.toonDir)));
 	assert.ok(fake.calls().every((c) => c.toonDir?.startsWith("/")));
 });
+
+// ---- F004 (round 4): no list or preview can carry a name equal to a credential's value
+
+const CRED_VALUE = "LEAKED_TOKEN_VALUE";
+
+test("the credential-value refusal is a fixed message with no list of names", async () => {
+	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }], { CI_DEPLOY_TOKEN: CRED_VALUE, [CRED_VALUE]: "set", GH_TOKEN: "ghp_x" });
+	const repo = githubClone();
+	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: CRED_VALUE }, { cwd: repo.work }), (error: Error) => {
+		assert.equal(error.message, "setup: the tokenEnv given is the value of a credential variable, not a variable's name; it is not shown. Nothing ran.");
+		return true;
+	});
+});
+
+test("the label step's token names leave out any name equal to a credential's value", async () => {
+	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }], {
+		CI_DEPLOY_TOKEN: CRED_VALUE,
+		[CRED_VALUE]: "set",
+		GH_TOKEN: "ghp_x",
+	});
+	const repo = githubClone();
+	const { text, details } = await pi.call({ action: "setup", source: "github" }, { cwd: repo.work });
+	assert.ok(!text.includes(CRED_VALUE));
+	assert.ok(!JSON.stringify(details).includes(CRED_VALUE));
+	assert.deepEqual(details.tokenEnvChoices, ["GH_TOKEN", "CI_DEPLOY_TOKEN"]);
+});
+
+test("other tokenEnv refusals leave such a name out of their list too", async () => {
+	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }], { CI_DEPLOY_TOKEN: CRED_VALUE, [CRED_VALUE]: "set", GH_TOKEN: "ghp_x" });
+	const repo = githubClone();
+	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: "NOT_SET_TOKEN" }, { cwd: repo.work }), (error: Error) => {
+		assert.match(error.message, /GH_TOKEN/);
+		assert.ok(!error.message.includes(CRED_VALUE));
+		return true;
+	});
+});

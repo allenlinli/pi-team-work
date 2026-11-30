@@ -38,10 +38,13 @@ const KNOWN_TOKEN_VARS: Record<"github" | "gitlab", string[]> = {
 	gitlab: ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"],
 };
 
-/** Names (never values) of token variables set in the environment: the provider's known ones first, then other *TOKEN* or *_PAT names. */
+/**
+ * Names (never values) of token variables set in the environment: the provider's known ones first, then other *TOKEN* or *_PAT names.
+ * A name equal to any credential's value is left out, so no list or preview can carry a secret.
+ */
 export function tokenEnvChoices(vars: NodeJS.ProcessEnv, source: "github" | "gitlab"): string[] {
 	const other = source === "github" ? KNOWN_TOKEN_VARS.gitlab : KNOWN_TOKEN_VARS.github;
-	const isSet = (name: string) => Boolean(vars[name]?.trim()) && isTokenEnvName(name);
+	const isSet = (name: string) => Boolean(vars[name]?.trim()) && isTokenEnvName(name) && !isCredentialValue(name, vars);
 	const known = KNOWN_TOKEN_VARS[source].filter(isSet);
 	const rest = Object.keys(vars)
 		.filter((name) => /TOKEN|_PAT$|_PAT_/.test(name) && !known.includes(name) && !other.includes(name) && isSet(name))
@@ -68,10 +71,11 @@ function isCredentialValue(value: string, vars: NodeJS.ProcessEnv): boolean {
  * input: it may be a pasted token.
  */
 function checkTokenEnv(tokenEnv: string, vars: NodeJS.ProcessEnv, source: "github" | "gitlab"): void {
-	const choices = choicesLine(tokenEnvChoices(vars, source));
 	if (isCredentialValue(tokenEnv, vars)) {
-		throw new TeamWorkRefusal(`setup: the tokenEnv given is the value of a credential variable, not a variable's name; it is not shown. Pick a name instead. ${choices} Nothing ran.`);
+		// A fixed message: no list of names, since any name could be the value just pasted.
+		throw new TeamWorkRefusal("setup: the tokenEnv given is the value of a credential variable, not a variable's name; it is not shown. Nothing ran.");
 	}
+	const choices = choicesLine(tokenEnvChoices(vars, source));
 	if (!isTokenEnvName(tokenEnv)) {
 		throw new TeamWorkRefusal(
 			`setup: tokenEnv must name an environment variable (UPPER_CASE, like ${KNOWN_TOKEN_VARS[source][0]}), never hold a token; the value given is not shown. ${choices} Nothing ran.`,
