@@ -323,3 +323,62 @@ test("the record file keeps other projects when one changes", () => {
 	const doc = JSON.parse(readFileSync(decisionsPath(fake.env), "utf8"));
 	assert.deepEqual(Object.keys(doc.projects).sort(), [`${dir}/a`, `${dir}/b`]);
 });
+
+// ---- F003: one resolved workspace for the preview, the overwrite check, the run, the status line, and the record
+
+test("with TOON_DIR set, setup previews, checks, runs, and records that workspace, not the checkout's", async () => {
+	const elsewhere = mkdtempSync(join(tmpdir(), "team-work-toon-"));
+	const toon = join(elsewhere, "ws");
+	mkdirSync(toon);
+	writeFileSync(join(toon, "config.toon"), "source:\n  type: local\n");
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }], { TOON_DIR: toon, LINEAR_TOON_DIR: "/somewhere/else" });
+	const repo = gitRepo();
+	await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
+	const message = pi.confirms[0]?.message ?? "";
+	assert.match(message, new RegExp(`Workspace: ${toon.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*TOON_DIR`));
+	assert.match(message, /replaces the existing \.ttt config/);
+	const init = fake.calls().find((c) => c.argv[0] === "init" && !c.argv.includes("--help"));
+	assert.deepEqual(init?.argv, ["init", "--source", "local", "-y", "--force"]);
+	assert.equal(init?.toonDir, toon, "the run is pinned to the previewed workspace");
+	assert.equal(init?.linearToonDir, null);
+	const record = readDecision(fake.env, repo.work);
+	assert.equal(record?.state === "configured" ? record.workspace : undefined, toon);
+});
+
+test("with TOON_DIR pointing at a new workspace, the checkout's own config is not overwritten", async () => {
+	const toon = join(mkdtempSync(join(tmpdir(), "team-work-toon-")), "ws");
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }], { TOON_DIR: toon });
+	const repo = gitRepo();
+	mkdirSync(join(repo.work, ".ttt"));
+	writeFileSync(join(repo.work, ".ttt", "config.toon"), "source:\n  type: local\n");
+	await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
+	assert.deepEqual(initCalls(fake.work()), [["init", "--source", "local", "-y"]]);
+	assert.doesNotMatch(pi.confirms[0]?.message ?? "", /replaces/);
+	assert.match(pi.confirms[0]?.message ?? "", /outside the checkout/);
+});
+
+test("LINEAR_TOON_DIR, relative, resolves against the checkout as ttt does", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }], { LINEAR_TOON_DIR: "config/ttt" });
+	const repo = gitRepo();
+	await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
+	const init = fake.calls().find((c) => c.argv[0] === "init" && !c.argv.includes("--help"));
+	assert.ok(init?.toonDir?.endsWith("/work/config/ttt"), String(init?.toonDir));
+	assert.match(pi.confirms[0]?.message ?? "", /Workspace: .*\/work\/config\/ttt \(from \$LINEAR_TOON_DIR\)/);
+});
+
+test("without TOON_DIR the run is pinned to the checkout's .ttt", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }]);
+	const repo = gitRepo();
+	await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
+	const init = fake.calls().find((c) => c.argv[0] === "init" && !c.argv.includes("--help"));
+	assert.ok(init?.toonDir?.endsWith("/work/.ttt"), String(init?.toonDir));
+});
+
+test("the status line reads the TOON_DIR workspace", async () => {
+	const toon = join(mkdtempSync(join(tmpdir(), "team-work-toon-")), "ws");
+	mkdirSync(toon);
+	writeFileSync(join(toon, "config.toon"), "source:\n  type: local\nteams:\n  mp:\n    id: MP\n    name: MP\n");
+	const fake = fakeTtt([], { TOON_DIR: toon });
+	const repo = gitRepo();
+	assert.match((await loadPi(fake.env).beforeAgentStart({ cwd: repo.work })).sections[SECTION] ?? "", /^ttt: local board MP/);
+});

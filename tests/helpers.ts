@@ -23,6 +23,8 @@ export interface Call {
 	argv: string[];
 	cwd: string;
 	sbVars: string[];
+	toonDir: string | null;
+	linearToonDir: string | null;
 }
 
 export function capsToon(overrides: Record<string, unknown> = {}): string {

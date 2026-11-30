@@ -12,7 +12,9 @@ if (!dir) {
 }
 const argv = process.argv.slice(2);
 const sbVars = Object.keys(process.env).filter((k) => k.startsWith("PI_SUBAGENT_") || k.startsWith("SB_"));
-appendFileSync(join(dir, "calls.jsonl"), `${JSON.stringify({ argv, cwd: process.cwd(), sbVars })}\n`);
+const toonDir = process.env.TOON_DIR ?? null;
+const linearToonDir = process.env.LINEAR_TOON_DIR ?? null;
+appendFileSync(join(dir, "calls.jsonl"), `${JSON.stringify({ argv, cwd: process.cwd(), sbVars, toonDir, linearToonDir })}\n`);
 const rules = JSON.parse(readFileSync(join(dir, "rules.json"), "utf8"));
 const rule = rules.find((r) => r.match.every((token) => argv.includes(token)));
 if (!rule) {

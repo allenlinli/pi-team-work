@@ -11,11 +11,11 @@
  */
 
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { readDecision, today, writeDecision } from "../decisions.ts";
 import { candidates, type ExistingLabel, type LabelRole, normalizeColor, propose, readForgeLabels, ROLE_TITLES, sameLabel } from "../labels.ts";
 import type { SetupLabelParam, TeamWorkParams } from "../params.ts";
-import type { Project } from "../project.ts";
+import { type Project, workspaceDir } from "../project.ts";
 import { TeamWorkRefusal, type Ttt, UPGRADE } from "../ttt.ts";
 import type { Confirmer } from "./handoff.ts";
 import { type ActionResult, tail } from "./types.ts";
@@ -42,7 +42,8 @@ function checkArg(name: string, value: string | undefined): void {
 }
 
 export type ProjectFactory = (cwd: string) => Promise<Project>;
-export type TttFactory = (cwd: string) => Ttt;
+/** A ttt run in `cwd`; `env` replaces the session environment when given. */
+export type TttFactory = (cwd: string, env?: NodeJS.ProcessEnv) => Ttt;
 
 interface PlannedLabel {
 	role: LabelRole;
@@ -222,12 +223,20 @@ function parseInitJson(stdout: string): InitJson | undefined {
 	}
 }
 
-async function gitignored(ttt: Ttt, project: Project): Promise<string> {
+/** The workspace's place relative to the checkout, or undefined when it lies outside. */
+function inside(checkout: string, dir: string): string | undefined {
+	const rel = relative(checkout, dir);
+	return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : undefined;
+}
+
+async function gitignored(ttt: Ttt, project: Project, workspace: string): Promise<string> {
 	if (!project.git) return "Not a git repository: there is no .gitignore to check.";
-	const check = await ttt.exec("git", ["check-ignore", "-q", ".ttt/config.toon"]);
+	const rel = inside(project.checkout, workspace);
+	if (!rel) return `The workspace ${workspace} is outside the checkout: there is no .gitignore to check.`;
+	const check = await ttt.exec("git", ["check-ignore", "-q", "--", `${rel}/config.toon`]);
 	return check.code === 0
-		? ".ttt/ is ignored by git."
-		: ".ttt/ is NOT ignored by git: add `.ttt/` to .gitignore before committing, so the workspace (and any .ttt/.env) stays out of the repository.";
+		? `${rel}/ is ignored by git.`
+		: `${rel}/ is NOT ignored by git: add \`${rel}/\` to .gitignore before committing, so the workspace (and any .env in it) stays out of the repository.`;
 }
 
 export interface SetupDeps {
@@ -241,26 +250,32 @@ export interface SetupDeps {
 export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<ActionResult> {
 	if (!params.source) throw new TeamWorkRefusal("setup needs source: github, gitlab, linear, trello, or local.");
 	const project = await deps.project(deps.cwd);
-	const ttt = deps.ttt(project.checkout);
+	// One workspace, resolved as ttt resolves it, for the preview, the overwrite check, the run, and the record.
+	const workspace = workspaceDir(deps.env, project.checkout, false) ?? { dir: join(project.checkout, ".ttt"), via: "folder" as const };
+	const pinned: NodeJS.ProcessEnv = { ...deps.env, TOON_DIR: workspace.dir };
+	delete pinned.LINEAR_TOON_DIR;
+	const ttt = deps.ttt(project.checkout, pinned);
 	const help = await ttt.run(["init", "--help"]);
 	const initHelp = help.stdout + help.stderr;
 	const planned = params.source === "github" || params.source === "gitlab" ? await planForge(params, project, ttt, initHelp) : planOther(params, deps.env);
 	if (!("argv" in planned)) return planned;
 	const plan = planned;
 
-	const replaces = existsSync(join(project.checkout, ".ttt", "config.toon"));
+	const replaces = existsSync(join(workspace.dir, "config.toon"));
+	const where = [workspace.via === "folder" ? undefined : `from $${workspace.via}`, inside(project.checkout, workspace.dir) ? undefined : "outside the checkout"].filter(Boolean);
 	if (replaces) plan.argv.push("--force");
 	const commands = [plan.argv, ...plan.styleAfter.map((l) => labelEditArgv(l))].map((a) => `ttt ${shellLine(a)}`);
 	const message = [
 		`Set up ttt in ${project.checkout}:`,
 		"",
+		`Workspace: ${workspace.dir}${where.length > 0 ? ` (${where.join(", ")})` : ""}`,
 		...plan.summary,
 		...(replaces ? [`This replaces the existing .ttt config${plan.source === "local" ? " (the local board's issues are kept)" : ""}.`] : []),
 		"",
 		"Runs:",
 		...commands,
 	].join("\n");
-	const base = { action: "setup", source: plan.source, checkout: project.checkout, argv: plan.argv, commands };
+	const base = { action: "setup", source: plan.source, checkout: project.checkout, workspace: workspace.dir, argv: plan.argv, commands };
 	if (!deps.ui.hasUI) {
 		return { text: `${message}\n\nNo UI to confirm in: nothing ran. Show this to the user; call setup again from an interactive session.`, details: { ...base, ran: false } };
 	}
@@ -278,11 +293,11 @@ export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<Ac
 		await ttt.ok(labelEditArgv(label), `ttt label edit ${label.name}`);
 		styled.push(label.name);
 	}
-	const ignore = await gitignored(ttt, project);
-	writeDecision(deps.env, project.key, { state: "configured", source: plan.source, ...(plan.target ? { target: plan.target } : {}), at: today() });
+	const ignore = await gitignored(ttt, project, workspace.dir);
+	writeDecision(deps.env, project.key, { state: "configured", source: plan.source, ...(plan.target ? { target: plan.target } : {}), workspace: workspace.dir, at: today() });
 
 	const lines = [
-		`ttt is set up in ${project.checkout} (${plan.source}${plan.target ? ` ${plan.target}` : ""}); the decision is recorded for ${project.key}.`,
+		`ttt is set up in ${workspace.dir} (${plan.source}${plan.target ? ` ${plan.target}` : ""}); the decision is recorded for ${project.key}.`,
 		...(reported.length > 0 ? [`Labels: ${reported.map((r) => `${r.name}: ${r.action}`).join(", ")}.`] : []),
 		...(styled.length > 0 ? [`Set color/description: ${styled.join(", ")}.`] : []),
 		ignore,
@@ -291,7 +306,7 @@ export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<Ac
 		"ttt init said:",
 		tail(run.stdout || run.stderr),
 	];
-	return { text: lines.join("\n"), details: { ...base, ran: true, labels: reported, styled, ignored: ignore.startsWith(".ttt/ is ignored") } };
+	return { text: lines.join("\n"), details: { ...base, ran: true, labels: reported, styled, ignored: / is ignored by git/.test(ignore) } };
 }
 
 function labelEditArgv(label: PlannedLabel): string[] {
@@ -302,7 +317,7 @@ export async function decline(deps: Pick<SetupDeps, "env" | "cwd" | "project">):
 	const project = await deps.project(deps.cwd);
 	const at = today();
 	writeDecision(deps.env, project.key, { state: "declined", at });
-	const hasTtt = existsSync(join(project.checkout, ".ttt"));
+	const hasTtt = existsSync(workspaceDir(deps.env, project.checkout, false)?.dir ?? join(project.checkout, ".ttt"));
 	return {
 		text: `Recorded: no ticket tracking for ${project.key} (declined ${at}); no session asks again.${hasTtt ? " A .ttt workspace is still here and keeps working; remove it yourself if it should go." : ""} To change this later: team_work action=setup or action=forget.`,
 		details: { action: "decline", project: project.key, at },

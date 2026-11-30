@@ -4,14 +4,15 @@
  * No network and no ttt run; decoded files are cached by mtime and size.
  */
 
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { decode } from "@toon-format/toon";
 import { type Decision, readDecision } from "./decisions.ts";
-import { findTttDir, type Project } from "./project.ts";
+import { type Project, workspaceDir } from "./project.ts";
 import { capLine, knownSource, safeDate, safeId, safePath } from "./sanitize.ts";
 
 export interface WorkspaceStatus {
+	/** The `.ttt` directory. */
 	dir: string;
 	source: string;
 	/** The repo, project, team key, or board the workspace takes tickets from. */
@@ -66,12 +67,12 @@ function firstTeamKey(config: Doc): string | undefined {
 	return first ? (str(first.id) ?? str(first.name)) : undefined;
 }
 
-/** Reads `.ttt` in `dir`; undefined when config.toon is missing or not a ttt config. */
+/** Reads the `.ttt` directory `dir`; undefined when config.toon is missing or not a ttt config. */
 export function readWorkspace(dir: string): WorkspaceStatus | undefined {
-	const config = readToon(join(dir, ".ttt", "config.toon"));
+	const config = readToon(join(dir, "config.toon"));
 	if (!config || !(isRecord(config.source) || isRecord(config.teams))) return undefined;
-	const local = readToon(join(dir, ".ttt", "local.toon")) ?? {};
-	const cycle = readToon(join(dir, ".ttt", "cycle.toon")) ?? {};
+	const local = readToon(join(dir, "local.toon")) ?? {};
+	const cycle = readToon(join(dir, "cycle.toon")) ?? {};
 	const sourceDoc = isRecord(config.source) ? config.source : {};
 	// ttt reads a config without source.type as Linear.
 	const source = str(sourceDoc.type) ?? "linear";
@@ -119,10 +120,10 @@ export function readWorkspace(dir: string): WorkspaceStatus | undefined {
 
 /** A workspace visible from `cwd` wins; else the project's recorded decision; else undecided. */
 export function projectState(env: NodeJS.ProcessEnv, cwd: string, project: Project): ProjectState {
-	const dir = findTttDir(cwd, env);
-	if (dir) {
-		const workspace = readWorkspace(dir);
-		return workspace ? { kind: "workspace", workspace } : { kind: "unreadable", dir };
+	const found = workspaceDir(env, cwd, true);
+	if (found && existsSync(found.dir)) {
+		const workspace = readWorkspace(found.dir);
+		return workspace ? { kind: "workspace", workspace } : { kind: "unreadable", dir: found.dir };
 	}
 	const decision = readDecision(env, project.key);
 	if (decision?.state === "declined") return { kind: "declined", at: decision.at };
@@ -159,7 +160,7 @@ function render(state: ProjectState): string {
 		case "declined":
 			return `ttt: not set up (declined ${safeDate(state.at) ?? "on an unknown date"})`;
 		case "unreadable":
-			return `ttt: ${safePath(state.dir)}/.ttt has no readable config.toon`;
+			return `ttt: ${safePath(state.dir)} has no readable config.toon`;
 		case "recorded": {
 			const { source, target, at } = state.decision;
 			return `ttt: set up (${[sourceLabel(source), safeId(target)].filter(Boolean).join(" ")}, ${safeDate(at) ?? "unknown date"}) · no .ttt workspace in this folder`;

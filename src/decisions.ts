@@ -15,6 +15,8 @@ export type Decision =
 			source: string;
 			/** The repo, project, team, or board ttt was set up with, when known. */
 			target?: string;
+			/** The `.ttt` directory setup wrote. */
+			workspace?: string;
 			at: string;
 	  };
 

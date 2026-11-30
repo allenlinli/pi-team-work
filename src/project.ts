@@ -95,12 +95,29 @@ export async function resolveProject(cwd: string): Promise<Project> {
 	return { key: projectKey(main), checkout: projectKey(top), git: true, ...(remote ? { remote } : {}) };
 }
 
-/** The nearest folder from `cwd` up to $HOME (or the root) that holds `.ttt`, as ttt itself searches. */
-export function findTttDir(cwd: string, env: NodeJS.ProcessEnv): string | undefined {
+export interface WorkspaceDir {
+	/** The `.ttt` directory itself. */
+	dir: string;
+	via: "TOON_DIR" | "LINEAR_TOON_DIR" | "ancestor" | "folder";
+}
+
+/**
+ * The `.ttt` directory ttt itself uses when run in `cwd`, as ttt's
+ * scripts/lib/paths.ts resolves it: `TOON_DIR`, then `LINEAR_TOON_DIR`
+ * (relative to `cwd`), then, with `search`, the nearest `.ttt` from `cwd` up
+ * to $HOME or the root (undefined when there is none). Without `search`
+ * (what `ttt init` does) the fallback is `cwd/.ttt`.
+ */
+export function workspaceDir(env: NodeJS.ProcessEnv, cwd: string, search: boolean): WorkspaceDir | undefined {
+	for (const name of ["TOON_DIR", "LINEAR_TOON_DIR"] as const) {
+		const value = env[name];
+		if (value) return { dir: resolve(cwd, value), via: name };
+	}
+	if (!search) return { dir: join(cwd, ".ttt"), via: "folder" };
 	const home = env.HOME?.trim() || homedir();
 	let dir = cwd;
 	for (;;) {
-		if (existsSync(join(dir, ".ttt"))) return dir;
+		if (existsSync(join(dir, ".ttt"))) return { dir: join(dir, ".ttt"), via: "ancestor" };
 		if (dir === home) return undefined;
 		const parent = dirname(dir);
 		if (parent === dir) return undefined;

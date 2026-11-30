@@ -92,7 +92,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 				let result: ActionResult;
 				switch (params.action) {
 					case "setup":
-						result = await setup(params, { ...project, ttt: (cwd) => createTtt(runner, env, cwd, signal), ui });
+						result = await setup(params, { ...project, ttt: (cwd, override) => createTtt(runner, override ?? env, cwd, signal), ui });
 						break;
 					case "decline":
 						result = await decline(project);
