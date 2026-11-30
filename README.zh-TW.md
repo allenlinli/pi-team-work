@@ -13,7 +13,7 @@ pi install npm:pi-team-work
 ```
 
 ttt 支援的來源都能用：GitHub 與 GitLab issue、Linear、Trello，以及 ttt 的本機看板。
-在有 ttt 工作區（`ttt init`）的資料夾裡、工單所屬 repository 的 clone 中執行 pi。
+在有 ttt 工作區（`ttt init`）的資料夾裡、工單所屬 repository 的 clone 中執行 pi。`ttt init` 後請執行 `ttt sync`，讓工作區在第一次認領工單前取得週期資料。
 
 ## 動作
 

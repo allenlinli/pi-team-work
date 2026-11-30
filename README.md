@@ -13,7 +13,7 @@ pi install npm:pi-team-work
 ```
 
 It works with every source ttt supports: GitHub and GitLab issues, Linear, Trello, and ttt's local board.
-Run pi in a folder that holds a ttt workspace (`ttt init`), inside a clone of the ticket's repository.
+Run pi in a folder that holds a ttt workspace (`ttt init`), inside a clone of the ticket's repository. Run `ttt sync` after `ttt init` so the workspace has cycle data before the first claim.
 
 ## Actions
 

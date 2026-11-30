@@ -39,6 +39,7 @@ The usual order: `pickup` (when there is a handoff), `start`, work, then `handof
 - **The claim is refused** (another user holds the ticket In Progress, or the claim was contested): stop and tell the user who holds it. The ticket stays theirs until they release it; a retry, or a claim under another id form, is the same claim.
 - **Claim or review is refused for missing labels** (a GitHub or GitLab repo without the In Progress or In Review label mapped): the message names the config key. Ask the user to name an existing label, or to create one; labels are the user's, and ttt creates none.
 - **ttt is too old or missing**: give the user the upgrade command from the message (`npm i -g team-toon-tack@^3.18.0`) through your command hand-over tool, then try again.
+- **No cycle data found**: run `ttt sync` after `ttt init`, before the first claim. `start` does not sync the workspace.
 - **No ttt workspace**: the folder has no `.ttt`. Ask the user which source to set up; `ttt init --help` lists the flags.
 - **A handoff value fails verification**: fix the cause (push the branch, use the sha origin holds, drop a test run on another branch) and call `handoff` again. A value changed only to pass the check would mislead the next session.
 - **`close` refuses for a work order**: this copy does not write the order. Hand the merge commit to the order's writer, who closes the ticket with the rest of the batch.

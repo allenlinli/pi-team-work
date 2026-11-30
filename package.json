@@ -1,6 +1,6 @@
 {
   "name": "pi-team-work",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Start, hand off, pick up, and close tracker tickets from pi through team-toon-tack (ttt): a handoff posts only after you confirm it, and holds only evidence ttt verified",
   "type": "module",
   "license": "MIT",

@@ -45,8 +45,11 @@ export async function start(ttt: Ttt, params: StartParams): Promise<ActionResult
 	const claim = await ttt.run(claimArgs);
 	const claimOutput = [claim.stdout, claim.stderr].filter((s) => s.trim()).join("\n");
 	if (claim.code !== 0) {
+		const advice = /no cycle data found/i.test(claimOutput)
+			? "Run `ttt sync` first to populate this workspace."
+			: "Read the reason before anything else: a ticket another user holds stays theirs.";
 		throw new TeamWorkRefusal(
-			`ttt claim ${id} refused (exit ${claim.code}); nothing was retried:\n${tail(claimOutput, 25)}\nRead the reason before anything else: a ticket another user holds stays theirs.`,
+			`ttt claim ${id} refused (exit ${claim.code}); nothing was retried:\n${tail(claimOutput, 25)}\n${advice}`,
 		);
 	}
 	const latest = doc.handoffs[0];

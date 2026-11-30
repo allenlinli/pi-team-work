@@ -110,6 +110,10 @@ export async function close(ttt: Ttt, params: CloseParams): Promise<ActionResult
 	const run = await ttt.run(args);
 	const said = [run.stdout, run.stderr].filter((s) => s.trim()).join("\n");
 	if (run.code !== 0) throw new TeamWorkRefusal(`ttt done ${id} refused (exit ${run.code}):\n${tail(said, 25)}`);
+	if (/\balready Done \(skipped\)/i.test(said)) return {
+		text: `${id} is already done; nothing posted.`,
+		details: { action: "close", ticket: id, via: "done", skipped: true },
+	};
 	return {
 		text: `Closed ${id} (standalone, ttt done).\n${tail(said)}`,
 		details: { action: "close", ticket: id, via: "done", ...(params.mergedSha ? { mergedSha: params.mergedSha } : {}) },

@@ -43,6 +43,12 @@ test("a refused claim is reported with ttt's reason and never retried", async ()
 	assert.equal(fake.work().filter((argv) => argv[0] === "claim").length, 1);
 });
 
+test("missing cycle data recommends sync without running it", async () => {
+	const fake = fakeTtt([CAPS, { match: ["show"], stdout: showToon() }, { match: ["claim"], stderr: "No cycle data found", code: 1 }]);
+	await assert.rejects(loadPi(fake.env).call({ action: "start", ticket: "42" }), /run `ttt sync`/i);
+	assert.deepEqual(fake.work().map(args => args[0]), ["show", "claim"]);
+});
+
 test("start refuses project without order before reading the ticket", async () => {
 	const fake = fakeTtt([CAPS]);
 	await assert.rejects(loadPi(fake.env).call({ action: "start", ticket: "42", project: "skald" }), /project goes with order/);
@@ -251,6 +257,13 @@ test("a ticket in local data that this workspace never claimed closes from the s
 	const fake = fakeTtt([CAPS, { match: ["show"], stdout: showToon({ localStatus: "pending" }) }, { match: ["order", "list"], stdout: "" }, { match: ["done"], stdout: "done\n" }]);
 	await loadPi(fake.env).call({ action: "close", ticket: "42", message: "Fixed" });
 	assert.deepEqual(fake.work().at(-1), ["done", "SKALD-42", "-m", "Fixed", "--from-remote"]);
+});
+
+test("closing an already done standalone ticket reports nothing posted", async () => {
+	const fake = fakeTtt([CAPS, { match: ["show"], stdout: showToon() }, { match: ["order", "list"], stdout: "" }, { match: ["done"], stdout: "SKALD-42 already Done (skipped)\n" }]);
+	const { text, details } = await loadPi(fake.env).call({ action: "close", ticket: "42", message: "Fixed" });
+	assert.match(text, /already done; nothing posted/i);
+	assert.equal(details.skipped, true);
 });
 
 test("a standalone close needs a message", async () => {
