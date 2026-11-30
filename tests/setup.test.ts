@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { decisionsPath, readDecision, writeDecision } from "../src/decisions.ts";
 import { createTeamWork } from "../src/index.ts";
 import { SECTION } from "../src/prompt.ts";
-import { fakeTtt, gitRepo, loadPi, type Rule, routingRunner } from "./helpers.ts";
+import { capsToon, fakeTtt, gitRepo, loadPi, type Rule, routingRunner, showToon } from "./helpers.ts";
 
 const INIT_HELP_320 = "ttt init\n  --create-labels   Create missing labels\n  --json   Print the result as JSON\n";
 const INIT_HELP_319 = "ttt init\n  --in-progress-label <name>   Existing label\n";
@@ -357,7 +357,7 @@ test("with TOON_DIR pointing at a new workspace, the checkout's own config is no
 	assert.match(pi.confirms[0]?.message ?? "", /outside the checkout/);
 });
 
-test("LINEAR_TOON_DIR, relative, resolves against the checkout as ttt does", async () => {
+test("LINEAR_TOON_DIR, relative, resolves against the session folder as ttt does", async () => {
 	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }], { LINEAR_TOON_DIR: "config/ttt" });
 	const repo = gitRepo();
 	await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
@@ -537,4 +537,42 @@ test("setup accepts a tokenEnv picked from the variables set", async () => {
 	);
 	assert.ok(initCalls(fake.work())[0]?.includes("WORK_GH_TOKEN"));
 	assert.ok(!JSON.stringify(fake.work()).includes("ghp_value"));
+});
+
+// ---- F003 (round 3): a relative TOON_DIR resolves against the session folder, once, for setup, the status line, and every ttt call
+
+test("from a subfolder, a relative TOON_DIR names the same workspace for setup, the status line, and later ttt calls", async () => {
+	const { fake, pi } = setupPi(
+		[
+			{ match: ["init", "--help"], stdout: INIT_HELP_319 },
+			{ match: ["init"], stdout: "ok" },
+			{ match: ["capabilities"], stdout: capsToon() },
+			{ match: ["show"], stdout: showToon() },
+		],
+		{ TOON_DIR: "ws" },
+	);
+	const repo = gitRepo();
+	const sub = join(repo.work, "sub");
+	mkdirSync(sub);
+	await pi.call({ action: "setup", source: "local" }, { cwd: sub, answer: true });
+	const init = fake.calls().find((c) => c.argv[0] === "init" && !c.argv.includes("--help"));
+	assert.ok(init?.toonDir?.endsWith("/work/sub/ws"), String(init?.toonDir));
+	assert.match(pi.confirms[0]?.message ?? "", /Workspace: \S*\/work\/sub\/ws /);
+
+	await pi.call({ action: "pickup", ticket: "42" }, { cwd: sub });
+	const later = fake.calls().filter((c) => c.argv[0] === "capabilities" || c.argv[0] === "show");
+	assert.ok(later.length > 0 && later.every((c) => c.toonDir === init?.toonDir), JSON.stringify(later.map((c) => c.toonDir)));
+
+	const ws = init?.toonDir ?? "";
+	mkdirSync(ws, { recursive: true });
+	writeFileSync(join(ws, "config.toon"), "source:\n  type: local\nteams:\n  mp:\n    id: MP\n    name: MP\n");
+	assert.match((await loadPi(fake.env).beforeAgentStart({ cwd: sub })).sections[SECTION] ?? "", /^ttt: local board MP/);
+});
+
+test("labels runs ttt with the session-resolved TOON_DIR", async () => {
+	const fake = fakeTtt([{ match: ["label", "--help"], stdout: "bind" }, { match: ["label", "list"], stdout: "[]" }], { TOON_DIR: "rel/ws" });
+	const dir = mkdtempSync(join(tmpdir(), "team-work-cwd-"));
+	await loadPi(fake.env).call({ action: "labels", op: "list" }, { cwd: dir });
+	assert.ok(fake.calls().every((c) => c.toonDir === join(realpathSync(dir), "rel", "ws") || c.toonDir === join(dir, "rel", "ws")), JSON.stringify(fake.calls().map((c) => c.toonDir)));
+	assert.ok(fake.calls().every((c) => c.toonDir?.startsWith("/")));
 });

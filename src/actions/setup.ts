@@ -363,6 +363,8 @@ export interface SetupDeps {
 	project: ProjectFactory;
 	ttt: TttFactory;
 	ui: Confirmer;
+	/** The variable the user set the workspace with, when the env carries it already resolved as TOON_DIR. */
+	workspaceVia?: "TOON_DIR" | "LINEAR_TOON_DIR";
 }
 
 export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<ActionResult> {
@@ -390,7 +392,7 @@ export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<Ac
 	const plan = planned;
 
 	const replaces = existsSync(join(workspace.dir, "config.toon"));
-	const where = [workspace.via === "folder" ? undefined : `from $${workspace.via}`, inside(project.checkout, workspace.dir) ? undefined : "outside the checkout"].filter(Boolean);
+	const where = [workspace.via === "folder" ? undefined : `from $${deps.workspaceVia ?? workspace.via}`, inside(project.checkout, workspace.dir) ? undefined : "outside the checkout"].filter(Boolean);
 	if (replaces) plan.argv.push("--force");
 	const commands = [plan.argv, ...plan.styleAfter.map((l) => labelEditArgv(l))].map((a) => `ttt ${shellLine(a)}`);
 	const message = [

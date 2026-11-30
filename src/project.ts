@@ -119,6 +119,27 @@ export async function resolveProject(cwd: string): Promise<Project> {
 	return { key: projectKey(main), checkout: physical, git: true, ...(remote ? { remote } : {}) };
 }
 
+/**
+ * The environment for one session folder: a `TOON_DIR` or `LINEAR_TOON_DIR`
+ * override resolved against the session's `cwd` (as ttt resolves it from its
+ * own cwd) into one absolute `TOON_DIR`, so setup, the status line, and every
+ * ttt child see the same workspace wherever they run. Without an override the
+ * environment is unchanged.
+ */
+/** Which variable set the workspace override, for messages. */
+export function overrideName(vars: NodeJS.ProcessEnv): "TOON_DIR" | "LINEAR_TOON_DIR" | undefined {
+	return vars.TOON_DIR ? "TOON_DIR" : vars.LINEAR_TOON_DIR ? "LINEAR_TOON_DIR" : undefined;
+}
+
+export function sessionEnv(env: NodeJS.ProcessEnv, cwd: string): NodeJS.ProcessEnv {
+	const name = overrideName(env);
+	if (!name) return env;
+	// ttt resolves against its process.cwd(), which is the physical folder.
+	const pinned: NodeJS.ProcessEnv = { ...env, TOON_DIR: resolve(real(cwd) ?? cwd, env[name] ?? "") };
+	delete pinned.LINEAR_TOON_DIR;
+	return pinned;
+}
+
 export interface WorkspaceDir {
 	/** The `.ttt` directory itself. */
 	dir: string;

@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { dirname } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { projectKey } from "./decisions.ts";
-import { type Project, type Remote, resolveProject } from "./project.ts";
+import { type Project, type Remote, resolveProject, sessionEnv } from "./project.ts";
 import { safeId, safePath } from "./sanitize.ts";
 import { projectState, statusLine } from "./status.ts";
 
@@ -77,7 +77,7 @@ export function registerPrompt(pi: ExtensionAPI, env: NodeJS.ProcessEnv): void {
 		if (!resolved.git && (resolved.key === projectKey(env.HOME?.trim() || homedir()) || dirname(resolved.key) === resolved.key)) return;
 		let state: ReturnType<typeof projectState>;
 		try {
-			state = projectState(env, ctx.cwd, resolved);
+			state = projectState(sessionEnv(env, ctx.cwd), ctx.cwd, resolved);
 		} catch {
 			// Never the exception's text: it can quote file contents.
 			event.systemPromptOptions.sections[SECTION] = "ttt: status unavailable (the decision record could not be read)";

@@ -17,7 +17,7 @@ import { decline, forget, LABELS_TTT, setup } from "./actions/setup.ts";
 import { start } from "./actions/start.ts";
 import type { ActionResult } from "./actions/types.ts";
 import { Params, type TeamWorkParams } from "./params.ts";
-import { resolveProject } from "./project.ts";
+import { overrideName, resolveProject, sessionEnv } from "./project.ts";
 import { registerPrompt } from "./prompt.ts";
 import { type Capabilities, checkCapabilities, createTtt, REQUIRED_TTT, type Runner, spawnRunner, TeamWorkRefusal, type Ttt } from "./ttt.ts";
 
@@ -54,7 +54,7 @@ export interface TeamWorkOptions {
 }
 
 export function createTeamWork(options: TeamWorkOptions = {}) {
-	const env = options.env ?? process.env;
+	const baseEnv = options.env ?? process.env;
 	const runner = options.runner ?? spawnRunner;
 	// Checked once per workspace folder in this session; a refusal is not kept, so an upgrade takes effect at once.
 	const checked = new Map<string, Capabilities>();
@@ -77,7 +77,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 	}
 
 	return (pi: ExtensionAPI) => {
-		registerPrompt(pi, env);
+		registerPrompt(pi, baseEnv);
 		pi.registerTool({
 			name: TOOL_NAME,
 			label: "Team Work",
@@ -86,13 +86,21 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 			parameters: Params,
 			async execute(_toolCallId, raw, signal, _onUpdate, ctx) {
 				const params = raw as TeamWorkParams;
+				// One absolute workspace override for every ttt call this action makes.
+				const env = sessionEnv(baseEnv, ctx.cwd);
+				const via = overrideName(baseEnv);
 				const ui = { hasUI: ctx.hasUI, confirm: (t: string, m: string, o?: { signal?: AbortSignal }) => ctx.ui.confirm(t, m, o) };
 				const project = { env, cwd: ctx.cwd, project: resolveProject };
 
 				let result: ActionResult;
 				switch (params.action) {
 					case "setup":
-						result = await setup(params, { ...project, ttt: (cwd, override) => createTtt(runner, override ?? env, cwd, signal), ui });
+						result = await setup(params, {
+							...project,
+							ttt: (cwd, override) => createTtt(runner, override ?? env, cwd, signal),
+							ui,
+							...(via ? { workspaceVia: via } : {}),
+						});
 						break;
 					case "decline":
 						result = await decline(project);
