@@ -1,0 +1,70 @@
+/**
+ * start: read the ticket at its source, then claim it through ttt. The claim
+ * is ttt's: it checks the source first and succeeds only when the source
+ * accepted it. A refused claim is reported, never retried. The todo seed is
+ * returned for the agent to add; this action writes no todo.
+ */
+
+import { describeHandoff, describeTicket, type Handoff, readTicket, type TicketInfo } from "../ticket.ts";
+import { TeamWorkRefusal, type Ttt } from "../ttt.ts";
+import { type ActionResult, tail } from "./types.ts";
+
+export interface StartParams {
+	ticket: string;
+	order?: string;
+	project?: string;
+}
+
+export interface TodoSeed {
+	subject: string;
+	description: string;
+	anchor: string;
+	next: string;
+}
+
+export const ANCHOR_PLACEHOLDER = "<replace: the command or observation that proves this ticket done>";
+
+const DESCRIPTION_LIMIT = 1500;
+
+export function todoSeed(ticket: TicketInfo, handoff: Handoff | undefined): TodoSeed {
+	const description = ticket.description.trim();
+	const scope = description.length > DESCRIPTION_LIMIT ? `${description.slice(0, DESCRIPTION_LIMIT)}…` : description;
+	return {
+		subject: `${ticket.id}: ${ticket.title}`,
+		description: [ticket.url, scope || "(the ticket has no description)"].filter(Boolean).join("\n\n"),
+		anchor: ANCHOR_PLACEHOLDER,
+		next: handoff?.next ?? "Read the ticket, then replace the anchor placeholder with its check",
+	};
+}
+
+export async function start(ttt: Ttt, params: StartParams): Promise<ActionResult> {
+	if (params.project && !params.order) throw new TeamWorkRefusal("start: project goes with order (order: auto).");
+	const doc = await readTicket(ttt, params.ticket);
+	const id = doc.ticket.id;
+	const claimArgs = ["claim", id, ...(params.order ? ["--order", params.order] : []), ...(params.project ? ["--project", params.project] : [])];
+	const claim = await ttt.run(claimArgs);
+	const claimOutput = [claim.stdout, claim.stderr].filter((s) => s.trim()).join("\n");
+	if (claim.code !== 0) {
+		throw new TeamWorkRefusal(
+			`ttt claim ${id} refused (exit ${claim.code}); nothing was retried:\n${tail(claimOutput, 25)}\nRead the reason before anything else: a ticket another user holds stays theirs.`,
+		);
+	}
+	const latest = doc.handoffs[0];
+	const seed = todoSeed(doc.ticket, latest);
+	const text = [
+		`Claimed ${id}.`,
+		"",
+		describeTicket(doc.ticket),
+		"",
+		latest ? `Latest handoff (${doc.handoffs.length} on the ticket):\n${describeHandoff(latest)}` : "No handoff on the ticket.",
+		"",
+		`ttt claim said:\n${tail(claimOutput)}`,
+		"",
+		"Todo seed (add it with your todo tool and replace the anchor placeholder; team_work writes no todo):",
+		JSON.stringify(seed, null, 2),
+	].join("\n");
+	return {
+		text,
+		details: { action: "start", ticket: id, claimed: true, ...(params.order ? { order: params.order } : {}), handoff: latest ?? null, todoSeed: seed },
+	};
+}

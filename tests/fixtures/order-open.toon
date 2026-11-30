@@ -1,0 +1,20 @@
+id: demo/2026-11-30-a
+owner: coordinator@laptop
+stage: sealed
+rev: 4
+train:
+  branch: agent-train/2026-11-30-a
+  gated_head: 5d6e7f8
+tickets[2]:
+  - id: SKALD-42
+    state: in-review
+    branch: feat/skald-42
+    head: 2b3c4d5
+    tests: []
+  - id: SKALD-7
+    state: dropped
+    reason: waits for SKALD-9
+    tests: []
+log[2]{at,by,event}:
+  "2026-11-30T04:03:31.591Z",coordinator@laptop,opened
+  "2026-11-30T04:03:31.591Z",coordinator@laptop,added SKALD-42

@@ -1,0 +1,14 @@
+id: demo/2026-11-30-a
+owner: coordinator@laptop
+stage: sealed
+rev: 5
+handed_off:
+  at: "2026-11-30T04:08:30.534Z"
+  by: coordinator@laptop
+train:
+tickets[1]:
+  - id: SKALD-42
+    state: in-review
+    tests: []
+log[1]{at,by,event}:
+  "2026-11-30T04:08:30.534Z",coordinator@laptop,handed off

@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { encode } from "@toon-format/toon";
+import { createTeamWork } from "../src/index.ts";
+
+export const FIXTURES = fileURLToPath(new URL("./fixtures/", import.meta.url));
+export const FAKE_TTT = join(FIXTURES, "fake-ttt.mjs");
+
+export interface Rule {
+	match: string[];
+	stdout?: string;
+	stderr?: string;
+	code?: number;
+}
+
+export interface Call {
+	argv: string[];
+	cwd: string;
+	sbVars: string[];
+}
+
+export function capsToon(overrides: Record<string, unknown> = {}): string {
+	return encode({
+		ttt: "3.18.0",
+		features: ["capabilities", "show-toon", "comment-file", "handoff"],
+		sources: ["linear", "trello", "local", "github", "gitlab"],
+		workspace: {
+			source: "github",
+			name: "GitHub",
+			project: "wayne930242/skald",
+			key: "SKALD",
+			auth: "cli",
+			capabilities: { claims: true, reviews: true, cancels: true },
+		},
+		...overrides,
+	});
+}
+
+export const CAPS: Rule = { match: ["capabilities", "--toon"], stdout: capsToon() };
+
+export interface TicketFields {
+	id?: string;
+	title?: string;
+	status?: string;
+	state?: string;
+	assignees?: string[];
+	localStatus?: string;
+	description?: string;
+}
+
+/** A `ttt show <id> --remote --toon` document as ttt prints it. */
+export function showToon(ticket: TicketFields = {}, handoffs: Record<string, unknown>[] = []): string {
+	return encode({
+		ticket: {
+			id: ticket.id ?? "SKALD-42",
+			title: ticket.title ?? "Fix the dice roller",
+			status: ticket.status ?? "Open",
+			state: ticket.state ?? "open",
+			labels: [],
+			assignees: ticket.assignees ?? [],
+			url: "https://github.com/wayne930242/skald/issues/42",
+			...(ticket.localStatus ? { localStatus: ticket.localStatus } : {}),
+			description: ticket.description ?? "The roller drops modifiers.",
+		},
+		comments: [],
+		handoffs,
+	});
+}
+
+export function handoffBlock(fields: Record<string, unknown> = {}): Record<string, unknown> {
+	return {
+		ticket: "SKALD-42",
+		by: "wayne930242",
+		at: "2026-11-30T10:00:00+08:00",
+		branch: "feat/skald-42",
+		head: "2b3c4d5e",
+		tests: [],
+		blockers: [],
+		next: "Merge after the boss reads the preview",
+		...fields,
+	};
+}
+
+export interface Fake {
+	dir: string;
+	env: NodeJS.ProcessEnv;
+	calls(): Call[];
+	/** The calls other than the capability check. */
+	work(): string[][];
+}
+
+export function fakeTtt(rules: Rule[], extraEnv: NodeJS.ProcessEnv = {}): Fake {
+	const dir = mkdtempSync(join(tmpdir(), "fake-ttt-"));
+	writeFileSync(join(dir, "rules.json"), JSON.stringify(rules));
+	writeFileSync(join(dir, "calls.jsonl"), "");
+	const calls = () =>
+		readFileSync(join(dir, "calls.jsonl"), "utf8")
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line) as Call);
+	return {
+		dir,
+		env: { PATH: process.env.PATH, HOME: process.env.HOME, TTT_BIN: FAKE_TTT, FAKE_TTT_DIR: dir, ...extraEnv },
+		calls,
+		work: () => calls().map((c) => c.argv).filter((argv) => argv[0] !== "capabilities"),
+	};
+}
+
+export interface Pi {
+	tool: ToolDefinition;
+	/** Every event subscription the extension made: must stay empty. */
+	subscriptions: string[];
+	tools: string[];
+	/** Runs the tool once, as pi does. */
+	call(params: Record<string, unknown>, ui?: UiSetup): Promise<{ text: string; details: Record<string, unknown> }>;
+	confirms: { title: string; message: string }[];
+}
+
+export interface UiSetup {
+	hasUI?: boolean;
+	answer?: boolean;
+	cwd?: string;
+}
+
+/** Loads the extension against a minimal pi that records what it registers. */
+export function loadPi(env: NodeJS.ProcessEnv, extension = createTeamWork({ env })): Pi {
+	const subscriptions: string[] = [];
+	const tools: ToolDefinition[] = [];
+	const confirms: { title: string; message: string }[] = [];
+	const record = (kind: string) => (name: string) => subscriptions.push(`${kind}:${name}`);
+	const pi = {
+		registerTool: (definition: ToolDefinition) => tools.push(definition),
+		on: record("on"),
+		events: { on: record("events.on"), emit: () => {} },
+		registerCommand: record("command"),
+		registerShortcut: record("shortcut"),
+		registerFlag: record("flag"),
+		registerMessageRenderer: record("renderer"),
+	} as unknown as ExtensionAPI;
+	extension(pi);
+	const tool = tools[0];
+	assert.ok(tool, "the extension registered no tool");
+	return {
+		tool,
+		subscriptions,
+		tools: tools.map((t) => t.name),
+		confirms,
+		async call(params, ui = {}) {
+			const ctx = {
+				cwd: ui.cwd ?? tmpdir(),
+				hasUI: ui.hasUI ?? true,
+				ui: {
+					confirm: async (title: string, message: string) => {
+						confirms.push({ title, message });
+						return ui.answer ?? false;
+					},
+					notify: () => {},
+				},
+			} as unknown as ExtensionToolContext;
+			const result = await tool.execute("call-1", params as never, undefined, undefined, ctx);
+			const first = result.content[0];
+			return { text: first?.type === "text" ? first.text : "", details: result.details as Record<string, unknown> };
+		},
+	};
+}
+
+/** A clone with a bare origin, one pushed branch, and helpers to move it. */
+export function gitRepo(branch = "feat/skald-42") {
+	const root = mkdtempSync(join(tmpdir(), "team-work-git-"));
+	const origin = join(root, "origin.git");
+	const work = join(root, "work");
+	const git = (cwd: string, ...args: string[]) =>
+		execFileSync("git", args, {
+			cwd,
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "pipe"],
+			env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+		}).trim();
+	git(root, "init", "-q", "--bare", origin);
+	git(root, "clone", "-q", origin, work);
+	const commit = (name: string) => {
+		writeFileSync(join(work, name), name);
+		git(work, "add", name);
+		git(work, "commit", "-q", "-m", name);
+		return git(work, "rev-parse", "HEAD");
+	};
+	commit("base");
+	git(work, "checkout", "-q", "-b", branch);
+	return {
+		root,
+		work,
+		git,
+		commit,
+		push: (force = false) => git(work, "push", "-q", ...(force ? ["--force"] : []), "origin", `HEAD:refs/heads/${branch}`),
+	};
+}

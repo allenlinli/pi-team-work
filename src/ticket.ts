@@ -1,0 +1,133 @@
+/**
+ * The ticket as `ttt show <id> --remote --toon` reads it at its source: the
+ * fields, the comments, and the handoff blocks ttt trusts (the comment's
+ * author signed them), newest first.
+ */
+
+import { decode } from "@toon-format/toon";
+import { TeamWorkRefusal, type Ttt } from "./ttt.ts";
+
+export interface HandoffTest {
+	command: string;
+	sha: string;
+	result: string;
+}
+
+export interface Handoff {
+	ticket: string;
+	by: string;
+	at: string;
+	branch: string;
+	head: string;
+	reviewed_head?: string;
+	review?: string;
+	tests: HandoffTest[];
+	blockers: string[];
+	next: string;
+	pr?: number;
+	order?: string;
+	released?: boolean;
+}
+
+export interface TicketInfo {
+	id: string;
+	title: string;
+	status: string;
+	state: string;
+	labels: string[];
+	assignees: string[];
+	url: string;
+	description: string;
+	/** The ticket's status in this workspace's local cycle data (e.g. pending, in-progress); absent when it is not there. */
+	localStatus?: string;
+}
+
+export interface TicketDoc {
+	ticket: TicketInfo;
+	commentCount: number;
+	/** Newest first. */
+	handoffs: Handoff[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const text = (value: unknown) => (typeof value === "string" ? value : value === null || value === undefined ? "" : String(value));
+const list = (value: unknown) => (Array.isArray(value) ? value.map(text) : []);
+
+function toHandoff(value: unknown): Handoff | undefined {
+	if (!isRecord(value)) return undefined;
+	const { ticket, by, branch, head, next } = value;
+	if (![ticket, by, branch, head, next].every((v) => typeof v === "string" && v !== "")) return undefined;
+	const tests = Array.isArray(value.tests)
+		? value.tests.filter(isRecord).map((t) => ({ command: text(t.command), sha: text(t.sha), result: text(t.result) }))
+		: [];
+	return {
+		ticket: text(ticket),
+		by: text(by),
+		at: text(value.at),
+		branch: text(branch),
+		head: text(head),
+		...(typeof value.reviewed_head === "string" && value.reviewed_head ? { reviewed_head: value.reviewed_head } : {}),
+		...(typeof value.review === "string" && value.review ? { review: value.review } : {}),
+		tests,
+		blockers: list(value.blockers),
+		next: text(next),
+		...(typeof value.pr === "number" ? { pr: value.pr } : {}),
+		...(typeof value.order === "string" && value.order ? { order: value.order } : {}),
+		...(value.released === true ? { released: true } : {}),
+	};
+}
+
+export function parseTicketDoc(raw: string): TicketDoc | undefined {
+	let doc: unknown;
+	try {
+		doc = decode(raw);
+	} catch {
+		return undefined;
+	}
+	if (!isRecord(doc) || !isRecord(doc.ticket) || typeof doc.ticket.id !== "string") return undefined;
+	const t = doc.ticket;
+	return {
+		ticket: {
+			id: t.id as string,
+			title: text(t.title),
+			status: text(t.status),
+			state: text(t.state),
+			labels: list(t.labels),
+			assignees: list(t.assignees),
+			url: text(t.url),
+			description: text(t.description),
+			...(typeof t.localStatus === "string" && t.localStatus ? { localStatus: t.localStatus } : {}),
+		},
+		commentCount: Array.isArray(doc.comments) ? doc.comments.length : 0,
+		handoffs: Array.isArray(doc.handoffs) ? doc.handoffs.map(toHandoff).filter((h): h is Handoff => h !== undefined) : [],
+	};
+}
+
+/** Reads the ticket at its source through ttt. */
+export async function readTicket(ttt: Ttt, ticket: string): Promise<TicketDoc> {
+	const result = await ttt.ok(["show", ticket, "--remote", "--toon"], `ttt show ${ticket}`);
+	const doc = parseTicketDoc(result.stdout);
+	if (!doc) throw new TeamWorkRefusal(`ttt show ${ticket} --remote --toon printed no ticket document this package can read.`);
+	return doc;
+}
+
+export function describeTicket(t: TicketInfo): string {
+	const assignees = t.assignees.length > 0 ? t.assignees.join(", ") : "nobody";
+	const labels = t.labels.length > 0 ? ` | labels: ${t.labels.join(", ")}` : "";
+	return [`${t.id}: ${t.title}`, `status: ${t.status} (${t.state}) | assigned: ${assignees}${labels}`, ...(t.url ? [t.url] : [])].join("\n");
+}
+
+export function describeHandoff(h: Handoff): string {
+	const lines = [`Handoff by ${h.by} at ${h.at}`, `branch: ${h.branch} @ ${h.head}`];
+	if (h.reviewed_head) lines.push(`review: ${h.review ?? "?"} on ${h.reviewed_head}`);
+	for (const t of h.tests) lines.push(`test: ${t.command} @ ${t.sha} = ${t.result}`);
+	lines.push(h.blockers.length > 0 ? `blockers: ${h.blockers.join("; ")}` : "blockers: none");
+	if (h.pr !== undefined) lines.push(`pr: ${h.pr}`);
+	if (h.order) lines.push(`order: ${h.order}`);
+	if (h.released) lines.push("released: the poster took back its claim");
+	lines.push(`next: ${h.next}`);
+	return lines.join("\n");
+}

@@ -1,0 +1,38 @@
+ticket:
+  id: SKALD-42
+  title: Fix the dice roller
+  status: Open
+  state: open
+  labels[1]: bug
+  assignees[0]:
+  url: "https://github.com/wayne930242/skald/issues/42"
+  ref:
+    provider: github
+    host: github.com
+    project: wayne930242/skald
+    number: 42
+  description: "The roller drops modifiers.\nSee the log."
+comments[1]{id,user,createdAt,body}:
+  "1",wayne930242,"2026-11-30T02:00:00Z",hi
+handoffs[2]:
+  - ticket: SKALD-42
+    by: wayne930242
+    at: "2026-11-30T10:00:00+08:00"
+    branch: feat/skald-42
+    head: HEAD_SHA
+    reviewed_head: REVIEWED_SHA
+    review: P0/P1=0
+    tests[1]{command,sha,result}:
+      bun test tests/unit/lib,HEAD_SHA,pass
+    blockers[1]: Waits for the boss
+    next: Merge after the boss reads the preview
+    pr: 51
+    released: true
+  - ticket: SKALD-42
+    by: wayne930242
+    at: "2026-11-29T18:00:00+08:00"
+    branch: feat/skald-42
+    head: OLD_SHA
+    tests[0]:
+    blockers[0]:
+    next: Older step
