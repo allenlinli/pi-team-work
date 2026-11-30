@@ -27,17 +27,17 @@ ttt 支援的來源都能用：GitHub 與 GitLab issue、Linear、Trello，以�
 
 你的回答會記下來，之後的 session 不會再問。
 每個專案一筆紀錄，存在 `~/.pi/agent/team-work/projects.json`（有設 `$PI_CODING_AGENT_DIR` 時就在那底下）。檔案權限 0600，放在 repository 之外，所以回答「不要」不會在 repo 裡留下任何東西。
-同一份 clone 的子資料夾，以及 git 登記在這份 clone 底下的 worktree，共用主 checkout 的決定。setup 會雙向核對登記；核對不過的 checkout 各自保有自己的決定。
+同一份 clone 的子資料夾，以及 git 登記在這份 clone 底下的 worktree，共用主 checkout 的決定。checkout 指的是 session 資料夾往上、實際放著 `.git` 的那個資料夾。setup 會雙向核對 worktree 登記，核對不過的 checkout 各自保有自己的決定。git 回報的最上層資料夾若不是它（例如被 `core.worktree` 改到別處），setup 會拒絕。
 資料夾裡已經有有效的 `.ttt/`，不論有沒有紀錄，都算已設定。
 想改變主意，就再跑一次 setup，或用 `forget` 清掉這筆決定。
 
 setup 在 checkout 的最上層資料夾以非互動模式執行 `ttt init`。
-工作區寫在 ttt 自己會放的地方：有設 `$TOON_DIR` 或 `$LINEAR_TOON_DIR` 就用它，否則是那個資料夾裡的 `.ttt`。確認畫面會顯示這個路徑，覆寫檢查、執行、紀錄和狀態列也都用同一個路徑。
+工作區寫在 ttt 自己會放的地方：有設 `$TOON_DIR` 或 `$LINEAR_TOON_DIR` 就用它，並以 session 資料夾為基準解析；否則是 checkout 裡的 `.ttt`。確認畫面會顯示這個絕對路徑，覆寫檢查、執行、紀錄、狀態列和之後每一次 ttt 呼叫都用同一個路徑。
 執行前會跳出對話框，列出每一個選項：來源、repo、使用者、標籤和驗證方式。
 你確認了才執行。沒有 UI 時只回傳預覽，什麼都不跑。
 參數裡從不放 token：token 驗證只傳變數名稱，Linear 和 Trello 的金鑰從環境變數讀。
-變數名稱的檢查和 ttt 一樣嚴格。看起來像 token 的值會被拒絕，而且不會被複述出來；拒絕訊息只列出環境裡已經設定的 token 變數名稱。
-Trello 要指定看板和成員。確認之前，setup 會先透過 ttt（`ttt init --resolve`）找出兩者並顯示它們的 id。找不到的名稱直接拒絕，絕不退回第一個看板或成員。
+變數名稱的檢查和 ttt 一樣嚴格，而且必須是 pi 環境裡已經設定的變數。輸入和某個憑證變數的值相同時會被拒絕。拒絕訊息從不複述輸入，只列出已經設定的 token 變數名稱。
+Trello 要指定看板和成員。確認之前，setup 會先透過 ttt（`ttt init --resolve`）找出兩者並顯示它們的 id。找不到的名稱直接拒絕，絕不退回第一個看板或成員。之後 init 以確認過的 id（`--team-id`、`--user-id`）執行，所以確認之後看板改名，也改變不了設定的是哪一個。
 `ttt init` 之後，setup 會檢查 git 是否忽略 `.ttt/`。
 
 在 GitHub 和 GitLab 上，認領和送審需要 In Progress 與 In Review 兩個標籤。

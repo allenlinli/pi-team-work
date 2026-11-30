@@ -27,17 +27,17 @@ In a project with no ttt workspace and no recorded decision, the agent asks you 
 
 Your answer is stored, and no later session asks again.
 The record is kept per project in `~/.pi/agent/team-work/projects.json` (under `$PI_CODING_AGENT_DIR` when that is set). The file is mode 0600, outside the repository, so a "no" leaves nothing in your repo.
-Subfolders of a clone, and worktrees that git registered for it, share the main checkout's decision. setup checks the registration both ways; a checkout it can't verify keeps its own decision.
+Subfolders of a clone, and worktrees that git registered for it, share the main checkout's decision. The checkout is the folder that physically holds `.git` above the session folder. setup checks the worktree registration both ways, and a checkout it can't verify keeps its own decision. When git reports another top folder (through `core.worktree`, for example), setup refuses.
 A folder that already holds a valid `.ttt/` counts as set up, with or without a record.
 To change your mind, run setup again, or call `forget` to clear the decision.
 
 Setup runs `ttt init` non-interactively in the checkout's top folder.
-It writes the workspace where ttt would put it: `$TOON_DIR` or `$LINEAR_TOON_DIR` when set, otherwise `.ttt` in that folder. The confirmation shows this path, and the overwrite check, the run, the record, and the status line all use it.
+It writes the workspace where ttt would put it: `$TOON_DIR` or `$LINEAR_TOON_DIR` when set, resolved against the session folder, otherwise `.ttt` in the checkout. The confirmation shows this absolute path. The overwrite check, the run, the record, the status line, and every later ttt call all use it.
 Before it runs, a dialog shows you every option: source, repo, user, labels, and auth mode.
 It runs only if you confirm. Without a UI, you get the preview and nothing runs.
 No argument ever holds a token: token auth takes the name of the variable, and Linear and Trello keys come from the environment.
-The variable name is checked as strictly as ttt checks it. A value that looks like a token is refused without being repeated back, and the refusal lists the token variables already set, by name only.
-For Trello you name the board and the member. Before the confirmation, setup resolves both through ttt (`ttt init --resolve`) and shows their ids. A name that matches nothing is refused; setup never falls back to the first board or member.
+The variable name is checked as strictly as ttt checks it, and it must be a variable that is set in pi's environment. Input that equals a credential variable's value is refused. No refusal repeats the input; each lists the token variables already set, by name only.
+For Trello you name the board and the member. Before the confirmation, setup resolves both through ttt (`ttt init --resolve`) and shows their ids. A name that matches nothing is refused; setup never falls back to the first board or member. init then runs with the confirmed ids (`--team-id`, `--user-id`), so renaming a board after you confirm can't change which one is set up.
 After `ttt init`, setup checks that git ignores `.ttt/`.
 
 On GitHub and GitLab, claim and review need an In Progress label and an In Review label.
