@@ -1,20 +1,27 @@
 /**
- * pi-team-work: one tool, `team_work`, that starts, hands off, picks up, and
- * closes tracker tickets through ttt (team-toon-tack). It registers no event
- * handler, so a todo replay, a compaction, or any session event can never
- * post: a comment is written only by the handoff action, after the user
- * confirmed it in the same call. It needs neither sb nor a subagent host.
+ * pi-team-work: one tool, `team_work`, that sets a project up for ticket
+ * tracking and starts, hands off, picks up, and closes tracker tickets
+ * through ttt (team-toon-tack). Its one event handler, the prompt hook in
+ * prompt.ts, only reads local files: a todo replay, a compaction, or any
+ * session event can never post or write. A comment is written only by the
+ * handoff action, and setup and label writes run only after the user
+ * confirmed them in the same call. It needs neither sb nor a subagent host.
  */
 
-import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
 import { close } from "./actions/close.ts";
-import { handoff } from "./actions/handoff.ts";
+import { type Confirmer, handoff } from "./actions/handoff.ts";
+import { labels } from "./actions/labels.ts";
 import { pickup } from "./actions/pickup.ts";
+import { decline, forget, LABELS_TTT, setup } from "./actions/setup.ts";
 import { start } from "./actions/start.ts";
 import type { ActionResult } from "./actions/types.ts";
-import { type Capabilities, checkCapabilities, createTtt, REQUIRED_TTT, type Runner, spawnRunner, TeamWorkRefusal } from "./ttt.ts";
+import { Params, type TeamWorkParams } from "./params.ts";
+import { resolveProject } from "./project.ts";
+import { registerPrompt } from "./prompt.ts";
+import { type Capabilities, checkCapabilities, createTtt, REQUIRED_TTT, type Runner, spawnRunner, TeamWorkRefusal, type Ttt } from "./ttt.ts";
+
+export type { TeamWorkParams } from "./params.ts";
 
 export const TOOL_NAME = "team_work";
 
@@ -25,53 +32,13 @@ export const DESCRIPTION = [
 	"action=pickup is read-only: the latest handoff and whether its head and reviewed head are still origin/<branch> after a fetch; it claims nothing.",
 	"action=close completes the ticket: one a local work order holds closes only from the copy that writes the order (`ttt order close --merged <mergedSha>`), else it refuses and names who writes it; a standalone ticket closes with `ttt done -m <message>`.",
 	"Never close tickets from a todo list or a status board, and never use gh/glab issue commands for these steps.",
+	"Project actions (no ticket): action=setup runs `ttt init` non-interactively in the checkout for the source the user chose (github, gitlab, linear, trello, or local); it shows the user the exact options (source, repo, user, labels, auth) and runs only when they confirm, then records the project as configured.",
+	"On GitHub or GitLab a setup without labels runs nothing and returns the repo's existing labels with proposed names in their style: let the user bind existing labels or create new ones (createLabels: true, ttt >= " +
+		LABELS_TTT +
+		"), then call setup again with labels. Never pass a token value: auth token takes the variable's name in tokenEnv; Linear and Trello keys come from the environment.",
+	"action=decline records that the user wants no ticket tracking in this project, so no session asks again; action=forget clears the decision.",
+	`action=labels changes the workspace's forge labels through \`ttt label\` (ttt >= ${LABELS_TTT}): op list reads; create, edit, and bind (role in-progress, in-review, canceled) run only after the user confirms.`,
 ].join(" ");
-
-const TestRun = Type.Object({
-	command: Type.String({ description: "The command as it ran, with its filter." }),
-	sha: Type.String({ description: "The commit it ran on: the head or an ancestor." }),
-	result: StringEnum(["pass", "fail"] as const),
-});
-
-const Params = Type.Object({
-	action: StringEnum(["start", "handoff", "pickup", "close"] as const, { description: "start, handoff, pickup, or close." }),
-	ticket: Type.String({ description: "The ticket: KEY-42, 42, owner/repo#42, or its issue URL." }),
-	order: Type.Optional(
-		Type.String({ description: "start: `auto` or a work order id to claim into. handoff: a local work order that holds the ticket." }),
-	),
-	project: Type.Optional(Type.String({ description: "start: the project for order `auto`." })),
-	branch: Type.Optional(Type.String({ description: "handoff: the work branch, pushed to origin." })),
-	head: Type.Optional(Type.String({ description: "handoff: the sha origin/<branch> holds." })),
-	next: Type.Optional(Type.String({ description: "handoff: the one next step, on one line." })),
-	reviewedHead: Type.Optional(Type.String({ description: "handoff: the head the review saw; goes with review." })),
-	review: Type.Optional(Type.String({ description: 'handoff: the review verdict, e.g. "P0/P1=0"; goes with reviewedHead.' })),
-	tests: Type.Optional(Type.Array(TestRun, { description: "handoff: test runs you ran on the head or an ancestor." })),
-	blockers: Type.Optional(Type.Array(Type.String(), { description: "handoff: one line each." })),
-	pr: Type.Optional(Type.Integer({ description: "handoff: an open pull request of the branch in the ticket's repository." })),
-	release: Type.Optional(Type.Boolean({ description: "handoff: release your claim (assignment and label) before the post, so another user can claim." })),
-	message: Type.Optional(Type.String({ description: "close: the completion comment for a standalone ticket." })),
-	mergedSha: Type.Optional(
-		Type.String({ description: "close: the merge commit. Required for a ticket in a work order; for a standalone ticket, the commit to record." }),
-	),
-});
-
-export interface TeamWorkParams {
-	action: "start" | "handoff" | "pickup" | "close";
-	ticket: string;
-	order?: string;
-	project?: string;
-	branch?: string;
-	head?: string;
-	next?: string;
-	reviewedHead?: string;
-	review?: string;
-	tests?: { command: string; sha: string; result: "pass" | "fail" }[];
-	blockers?: string[];
-	pr?: number;
-	release?: boolean;
-	message?: string;
-	mergedSha?: string;
-}
 
 function required(params: TeamWorkParams, names: (keyof TeamWorkParams)[]): void {
 	const missing = names.filter((name) => {
@@ -92,36 +59,60 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 	// Checked once per workspace folder in this session; a refusal is not kept, so an upgrade takes effect at once.
 	const checked = new Map<string, Capabilities>();
 
+	async function ticketAction(params: TeamWorkParams, ttt: Ttt, cwd: string, ui: Confirmer, signal?: AbortSignal): Promise<ActionResult> {
+		required(params, ["ticket"]);
+		const ticket = params.ticket ?? "";
+		if (!checked.has(cwd)) checked.set(cwd, await checkCapabilities(ttt));
+		switch (params.action) {
+			case "start":
+				return start(ttt, { ...params, ticket }, checked.get(cwd)?.workspace?.source);
+			case "handoff":
+				required(params, ["branch", "head", "next"]);
+				return handoff(ttt, { ...params, ticket, branch: params.branch ?? "", head: params.head ?? "", next: params.next ?? "" }, ui, signal);
+			case "pickup":
+				return pickup(ttt, { ...params, ticket });
+			default:
+				return close(ttt, { ...params, ticket });
+		}
+	}
+
 	return (pi: ExtensionAPI) => {
+		registerPrompt(pi, env);
 		pi.registerTool({
 			name: TOOL_NAME,
 			label: "Team Work",
 			description: DESCRIPTION,
-			promptSnippet: "Start, hand off, pick up, or close a tracker ticket through ttt",
+			promptSnippet: "Set up ticket tracking for a project, edit its labels, and start, hand off, pick up, or close a tracker ticket through ttt",
 			parameters: Params,
 			async execute(_toolCallId, raw, signal, _onUpdate, ctx) {
 				const params = raw as TeamWorkParams;
-				required(params, ["ticket"]);
-				const ttt = createTtt(runner, env, ctx.cwd, signal);
-				if (!checked.has(ctx.cwd)) checked.set(ctx.cwd, await checkCapabilities(ttt));
+				const ui = { hasUI: ctx.hasUI, confirm: (t: string, m: string, o?: { signal?: AbortSignal }) => ctx.ui.confirm(t, m, o) };
+				const project = { env, cwd: ctx.cwd, project: resolveProject };
 
 				let result: ActionResult;
 				switch (params.action) {
+					case "setup":
+						result = await setup(params, { ...project, ttt: (cwd) => createTtt(runner, env, cwd, signal), ui });
+						break;
+					case "decline":
+						result = await decline(project);
+						break;
+					case "forget":
+						result = await forget(project);
+						break;
+					case "labels":
+						result = await labels(createTtt(runner, env, ctx.cwd, signal), params, ui);
+						break;
 					case "start":
-						result = await start(ttt, params, checked.get(ctx.cwd)?.workspace?.source);
-						break;
 					case "handoff":
-						required(params, ["branch", "head", "next"]);
-						result = await handoff(ttt, { ...params, branch: params.branch ?? "", head: params.head ?? "", next: params.next ?? "" }, { hasUI: ctx.hasUI, confirm: (t, m, o) => ctx.ui.confirm(t, m, o) }, signal);
-						break;
 					case "pickup":
-						result = await pickup(ttt, params);
-						break;
 					case "close":
-						result = await close(ttt, params);
+						result = await ticketAction(params, createTtt(runner, env, ctx.cwd, signal), ctx.cwd, ui, signal);
 						break;
 					default:
-						throw new TeamWorkRefusal(`Unknown action ${String((params as { action: unknown }).action)}: use start, handoff, pickup, or close.`);
+						throw new TeamWorkRefusal(
+							`Unknown action ${String((params as { action: unknown }).action)}: use start, handoff, pickup, close, setup, decline, forget, or labels.`,
+						);
 				}
 				return { content: [{ type: "text", text: result.text }], details: result.details };
 			},

@@ -1,0 +1,325 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { decisionsPath, readDecision, writeDecision } from "../src/decisions.ts";
+import { createTeamWork } from "../src/index.ts";
+import { SECTION } from "../src/prompt.ts";
+import { fakeTtt, gitRepo, loadPi, type Rule, routingRunner } from "./helpers.ts";
+
+const INIT_HELP_320 = "ttt init\n  --create-labels   Create missing labels\n  --json   Print the result as JSON\n";
+const INIT_HELP_319 = "ttt init\n  --in-progress-label <name>   Existing label\n";
+const LABEL_HELP = "ttt label list|create|edit|bind\n  bind <in-progress|in-review|canceled> <name>\n";
+const GH_LABELS = JSON.stringify([
+	{ name: "type: bug", color: "d73a4a", description: "Something is broken" },
+	{ name: "type: feature", color: "a2eeef", description: "" },
+	{ name: "status: doing", color: "fbca04", description: "" },
+]);
+
+function setupPi(rules: Rule[], extraEnv: NodeJS.ProcessEnv = {}) {
+	const fake = fakeTtt(rules, extraEnv);
+	const pi = loadPi(fake.env, createTeamWork({ env: fake.env, runner: routingRunner }));
+	return { fake, pi };
+}
+
+/** A clone whose origin points at the given GitHub repo, with `.ttt/` ignored. */
+function githubClone(remote = "git@github.com:wayne930242/skald.git", ignore = true) {
+	const repo = gitRepo();
+	repo.git(repo.work, "remote", "set-url", "origin", remote);
+	if (ignore) writeFileSync(join(repo.work, ".gitignore"), ".ttt/\n");
+	return repo;
+}
+
+const initCalls = (calls: string[][]) => calls.filter((argv) => argv[0] === "init" && !argv.includes("--help"));
+
+// ---- the decision record
+
+test("the record lives in the agent dir, written 0600, keyed by project", () => {
+	const fake = fakeTtt([]);
+	writeDecision(fake.env, "/p/one", { state: "declined", at: "2026-11-30" });
+	writeDecision(fake.env, "/p/two", { state: "configured", source: "local", target: "TWO", at: "2026-11-30" });
+	assert.equal(decisionsPath(fake.env), join(fake.agentDir, "team-work", "projects.json"));
+	assert.equal(statSync(decisionsPath(fake.env)).mode & 0o777, 0o600);
+	assert.deepEqual(readDecision(fake.env, "/p/one"), { state: "declined", at: "2026-11-30" });
+	writeDecision(fake.env, "/p/one", undefined);
+	assert.equal(readDecision(fake.env, "/p/one"), undefined);
+	assert.equal(readDecision(fake.env, "/p/two")?.state, "configured");
+});
+
+test("decline records the date and the next session's status says declined; forget makes it undecided again", async () => {
+	const { fake, pi } = setupPi([]);
+	const repo = gitRepo();
+	const { text } = await pi.call({ action: "decline" }, { cwd: repo.work });
+	assert.match(text, /declined/);
+	const record = readDecision(fake.env, repo.work);
+	assert.equal(record?.state, "declined");
+	assert.match(record?.state === "declined" ? record.at : "", /^\d{4}-\d{2}-\d{2}$/);
+	const next = loadPi(fake.env);
+	const fired = await next.beforeAgentStart({ cwd: repo.work });
+	assert.match(fired.sections[SECTION] ?? "", /^ttt: not set up \(declined \d{4}-\d{2}-\d{2}\)$/);
+	assert.equal(fired.result, undefined);
+
+	await pi.call({ action: "forget" }, { cwd: repo.work });
+	assert.equal(readDecision(fake.env, repo.work), undefined);
+	assert.equal((await loadPi(fake.env).beforeAgentStart({ cwd: repo.work })).sections[SECTION], "ttt: undecided");
+	assert.deepEqual(fake.calls(), [], "decline and forget never run ttt");
+});
+
+test("the record is not written into the repository", async () => {
+	const { pi } = setupPi([]);
+	const repo = gitRepo();
+	await pi.call({ action: "decline" }, { cwd: repo.work });
+	assert.equal(repo.git(repo.work, "status", "--porcelain"), "");
+});
+
+// ---- setup: local board
+
+test("setup of a local board runs `ttt init --source local -y` after confirmation and records configured", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "✅ Initialization complete!\n" }]);
+	const repo = gitRepo();
+	writeFileSync(join(repo.work, ".gitignore"), ".ttt/\n");
+	const { text } = await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
+	assert.deepEqual(initCalls(fake.work()), [["init", "--source", "local", "-y"]]);
+	assert.equal(pi.confirms.length, 1);
+	assert.match(pi.confirms[0]?.message ?? "", /Source: local board/);
+	assert.match(pi.confirms[0]?.message ?? "", /ttt init --source local -y/);
+	assert.match(text, /Initialization complete/);
+	assert.match(text, /\.ttt\/ is ignored/);
+	const record = readDecision(fake.env, repo.work);
+	assert.equal(record?.state, "configured");
+	assert.equal(record?.state === "configured" ? record.source : "", "local");
+});
+
+test("setup passes the local board's team and user, and --force over an existing config", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }]);
+	const repo = gitRepo();
+	writeFileSync(join(repo.work, ".gitignore"), ".ttt/\n");
+	mkdirSync(join(repo.work, ".ttt"));
+	writeFileSync(join(repo.work, ".ttt", "config.toon"), "source:\n  type: local\n");
+	await pi.call({ action: "setup", source: "local", team: "MP", user: "weihung" }, { cwd: repo.work, answer: true });
+	assert.deepEqual(initCalls(fake.work()), [["init", "--source", "local", "-y", "--team", "MP", "--user", "weihung", "--force"]]);
+	assert.match(pi.confirms[0]?.message ?? "", /replaces the existing \.ttt config/);
+});
+
+test("setup runs nothing when the user says no, and without a UI returns the preview", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }]);
+	const repo = gitRepo();
+	const no = await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: false });
+	assert.match(no.text, /did not confirm/);
+	const headless = await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, hasUI: false });
+	assert.match(headless.text, /ttt init --source local -y/);
+	assert.match(headless.text, /nothing ran/);
+	assert.deepEqual(initCalls(fake.work()), []);
+	assert.equal(readDecision(fake.env, repo.work), undefined);
+});
+
+test("setup warns when .ttt/ is not ignored by git", async () => {
+	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }]);
+	const repo = gitRepo();
+	const { text } = await pi.call({ action: "setup", source: "local" }, { cwd: repo.work, answer: true });
+	assert.match(text, /\.ttt\/ is NOT ignored/);
+});
+
+// ---- setup: forges and labels
+
+test("setup of GitHub without labels lists the repo's labels and proposes names in their style, running no init", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }]);
+	const repo = githubClone();
+	const { text, details } = await pi.call({ action: "setup", source: "github" }, { cwd: repo.work });
+	assert.deepEqual(
+		fake.work().find((argv) => argv[0] === "gh"),
+		["gh", "label", "list", "--repo", "wayne930242/skald", "--json", "name,color,description", "--limit", "500"],
+	);
+	assert.deepEqual(initCalls(fake.work()), []);
+	assert.equal(details.phase, "labels");
+	assert.match(text, /type: bug/);
+	assert.match(text, /status: doing/);
+	assert.match(text, /status: in progress/, "the proposal follows the repo's `prefix: name` style");
+	assert.match(text, /status: in review/);
+	assert.match(text, /bind/);
+	assert.match(text, /createLabels/);
+	assert.equal(pi.confirms.length, 0);
+});
+
+test("setup binds existing GitHub labels without --create-labels", async () => {
+	const { fake, pi } = setupPi([
+		{ match: ["init", "--help"], stdout: INIT_HELP_320 },
+		{ match: ["gh", "label", "list"], stdout: GH_LABELS },
+		{ match: ["init"], stdout: JSON.stringify({ source: "github", repo: "wayne930242/skald", user: "wayne930242", labels: { in_progress: { name: "status: doing", action: "bound" }, in_review: { name: "type: feature", action: "bound" } } }) },
+	]);
+	const repo = githubClone();
+	const { text } = await pi.call(
+		{ action: "setup", source: "github", labels: { inProgress: { name: "status: doing" }, inReview: { name: "type: feature" } } },
+		{ cwd: repo.work, answer: true },
+	);
+	assert.deepEqual(initCalls(fake.work()), [
+		["init", "--source", "github", "-y", "--repo", "wayne930242/skald", "--in-progress-label", "status: doing", "--in-review-label", "type: feature", "--auth", "cli", "--json"],
+	]);
+	const message = pi.confirms[0]?.message ?? "";
+	assert.match(message, /Repo: wayne930242\/skald/);
+	assert.match(message, /User: the authenticated login/);
+	assert.match(message, /In Progress label: status: doing \(bind existing\)/);
+	assert.match(message, /Auth: cli/);
+	assert.match(text, /status: doing: bound/);
+	const record = readDecision(fake.env, repo.work);
+	assert.deepEqual(record?.state === "configured" ? [record.source, record.target] : [], ["github", "wayne930242/skald"]);
+});
+
+test("setup refuses a label the repo lacks unless createLabels is set", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }]);
+	const repo = githubClone();
+	await assert.rejects(
+		pi.call({ action: "setup", source: "github", labels: { inProgress: { name: "status: in progress" }, inReview: { name: "status: doing" } } }, { cwd: repo.work, answer: true }),
+		/status: in progress.*not a label of wayne930242\/skald.*createLabels/s,
+	);
+	assert.deepEqual(initCalls(fake.work()), []);
+});
+
+test("setup creates new labels with --create-labels, then sets the colors it proposed", async () => {
+	const { fake, pi } = setupPi([
+		{ match: ["init", "--help"], stdout: INIT_HELP_320 },
+		{ match: ["label", "--help"], stdout: LABEL_HELP },
+		{ match: ["gh", "label", "list"], stdout: GH_LABELS },
+		{ match: ["label", "edit"], stdout: "edited" },
+		{
+			match: ["init"],
+			stdout: JSON.stringify({ source: "github", repo: "wayne930242/skald", user: "wayne930242", labels: { in_progress: { name: "status: in progress", action: "created" }, in_review: { name: "status: doing", action: "bound" } } }),
+		},
+	]);
+	const repo = githubClone();
+	const { text } = await pi.call(
+		{
+			action: "setup",
+			source: "github",
+			user: "wayne930242",
+			createLabels: true,
+			labels: { inProgress: { name: "status: in progress", color: "#FBCA04", description: "Someone is on it" }, inReview: { name: "status: doing" } },
+		},
+		{ cwd: repo.work, answer: true },
+	);
+	assert.deepEqual(initCalls(fake.work()), [
+		[
+			"init",
+			"--source",
+			"github",
+			"-y",
+			"--repo",
+			"wayne930242/skald",
+			"--user",
+			"wayne930242",
+			"--in-progress-label",
+			"status: in progress",
+			"--in-review-label",
+			"status: doing",
+			"--auth",
+			"cli",
+			"--create-labels",
+			"--json",
+		],
+	]);
+	assert.deepEqual(
+		fake.work().filter((argv) => argv[0] === "label" && argv[1] === "edit"),
+		[["label", "edit", "status: in progress", "--color", "fbca04", "--description", "Someone is on it"]],
+	);
+	const message = pi.confirms[0]?.message ?? "";
+	assert.match(message, /In Progress label: status: in progress \(create, color fbca04\)/);
+	assert.match(message, /In Review label: status: doing \(bind existing\)/);
+	assert.match(text, /status: in progress: created/);
+});
+
+test("setup refuses createLabels on a ttt without --create-labels, naming 3.20.0, and never calls gh to create", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["gh", "label", "list"], stdout: GH_LABELS }]);
+	const repo = githubClone();
+	await assert.rejects(
+		pi.call({ action: "setup", source: "github", createLabels: true, labels: { inProgress: { name: "status: in progress" }, inReview: { name: "status: in review" } } }, { cwd: repo.work, answer: true }),
+		/needs ttt ≥3\.20\.0/,
+	);
+	assert.deepEqual(
+		fake.work().filter((argv) => argv[0] === "gh" && argv[2] !== "list"),
+		[],
+	);
+	assert.deepEqual(initCalls(fake.work()), []);
+});
+
+test("setup of GitLab maps the project, token auth, and the canceled label", async () => {
+	const { fake, pi } = setupPi([
+		{ match: ["init", "--help"], stdout: INIT_HELP_320 },
+		{ match: ["glab", "label", "list"], stdout: JSON.stringify([{ name: "Doing" }, { name: "Review" }, { name: "Won't do" }]) },
+		{ match: ["init"], stdout: "{}" },
+	]);
+	const repo = githubClone("https://gitlab.com/group/sub/mp.git");
+	await pi.call(
+		{
+			action: "setup",
+			source: "gitlab",
+			auth: "token",
+			tokenEnv: "GITLAB_TOKEN",
+			labels: { inProgress: { name: "Doing" }, inReview: { name: "Review" }, canceled: { name: "Won't do" } },
+		},
+		{ cwd: repo.work, answer: true },
+	);
+	assert.deepEqual(fake.work().find((argv) => argv[0] === "glab"), ["glab", "label", "list", "--repo", "group/sub/mp", "--output", "json", "--per-page", "100"]);
+	assert.deepEqual(initCalls(fake.work()), [
+		[
+			"init",
+			"--source",
+			"gitlab",
+			"-y",
+			"--project",
+			"group/sub/mp",
+			"--in-progress-label",
+			"Doing",
+			"--in-review-label",
+			"Review",
+			"--canceled-label",
+			"Won't do",
+			"--auth",
+			"token",
+			"--token-env",
+			"GITLAB_TOKEN",
+			"--json",
+		],
+	]);
+	assert.match(pi.confirms[0]?.message ?? "", /Auth: token from \$GITLAB_TOKEN/);
+});
+
+test("setup refuses a token value where an env var name belongs", async () => {
+	const { pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }]);
+	const repo = githubClone();
+	await assert.rejects(pi.call({ action: "setup", source: "github", auth: "token", tokenEnv: "ghp_abc123secret" }, { cwd: repo.work }), /tokenEnv must name an environment variable/);
+});
+
+test("setup of Linear refuses without its key in the environment, and never takes a key argument", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }]);
+	const repo = gitRepo();
+	await assert.rejects(pi.call({ action: "setup", source: "linear", team: "MP" }, { cwd: repo.work, answer: true }), /LINEAR_API_KEY/);
+	assert.deepEqual(initCalls(fake.work()), []);
+});
+
+test("setup of Linear with its key in the environment passes team and user only", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_320 }, { match: ["init"], stdout: "ok" }], { LINEAR_API_KEY: "lin_test" });
+	const repo = gitRepo();
+	writeFileSync(join(repo.work, ".gitignore"), ".ttt/\n");
+	await pi.call({ action: "setup", source: "linear", team: "MP", user: "alice@example.com" }, { cwd: repo.work, answer: true });
+	assert.deepEqual(initCalls(fake.work()), [["init", "--source", "linear", "-y", "--team", "MP", "--user", "alice@example.com"]]);
+	assert.ok(!JSON.stringify(fake.work()).includes("lin_test"));
+});
+
+test("setup runs ttt init in the checkout's top folder", async () => {
+	const { fake, pi } = setupPi([{ match: ["init", "--help"], stdout: INIT_HELP_319 }, { match: ["init"], stdout: "ok" }]);
+	const repo = gitRepo();
+	mkdirSync(join(repo.work, "sub"));
+	await pi.call({ action: "setup", source: "local" }, { cwd: join(repo.work, "sub"), answer: true });
+	const init = fake.calls().find((c) => c.argv[0] === "init" && !c.argv.includes("--help"));
+	assert.ok(init?.cwd.endsWith("/work"), init?.cwd);
+});
+
+test("the record file keeps other projects when one changes", () => {
+	const fake = fakeTtt([]);
+	const dir = mkdtempSync(join(tmpdir(), "x-"));
+	writeDecision(fake.env, `${dir}/a`, { state: "declined", at: "2026-11-30" });
+	writeDecision(fake.env, `${dir}/b`, { state: "declined", at: "2026-11-29" });
+	const doc = JSON.parse(readFileSync(decisionsPath(fake.env), "utf8"));
+	assert.deepEqual(Object.keys(doc.projects).sort(), [`${dir}/a`, `${dir}/b`]);
+});

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { encode } from "@toon-format/toon";
 import { createTeamWork } from "../src/index.ts";
+import { type Runner, spawnRunner } from "../src/ttt.ts";
 
 export const FIXTURES = fileURLToPath(new URL("./fixtures/", import.meta.url));
 export const FAKE_TTT = join(FIXTURES, "fake-ttt.mjs");
@@ -88,6 +89,8 @@ export function handoffBlock(fields: Record<string, unknown> = {}): Record<strin
 
 export interface Fake {
 	dir: string;
+	/** A private agent dir, so the decision record never touches the real one. */
+	agentDir: string;
 	env: NodeJS.ProcessEnv;
 	calls(): Call[];
 	/** The calls other than the capability check. */
@@ -103,18 +106,39 @@ export function fakeTtt(rules: Rule[], extraEnv: NodeJS.ProcessEnv = {}): Fake {
 			.split("\n")
 			.filter(Boolean)
 			.map((line) => JSON.parse(line) as Call);
+	const agentDir = mkdtempSync(join(tmpdir(), "team-work-agent-"));
 	return {
 		dir,
-		env: { PATH: process.env.PATH, HOME: process.env.HOME, TTT_BIN: FAKE_TTT, FAKE_TTT_DIR: dir, ...extraEnv },
+		agentDir,
+		env: { PATH: process.env.PATH, HOME: process.env.HOME, TTT_BIN: FAKE_TTT, FAKE_TTT_DIR: dir, PI_CODING_AGENT_DIR: agentDir, ...extraEnv },
 		calls,
 		work: () => calls().map((c) => c.argv).filter((argv) => argv[0] !== "capabilities"),
 	};
 }
 
+/** Runs gh and glab as the fake too, with the program name as argv[0], so rules match ["gh", "label", "list"]. */
+export const routingRunner: Runner = (bin, args, options) =>
+	bin === "gh" || bin === "glab" ? spawnRunner(FAKE_TTT, [bin, ...args], options) : spawnRunner(bin, args, options);
+
+export interface FiredCtx {
+	cwd: string;
+	hasUI?: boolean;
+	sessionId?: string;
+	branch?: Record<string, unknown>[];
+}
+
+export interface Fired {
+	sections: Record<string, string>;
+	result: { message?: { customType: string; content: string; display: boolean } } | undefined;
+	status: Record<string, string | undefined>;
+}
+
 export interface Pi {
 	tool: ToolDefinition;
-	/** Every event subscription the extension made: must stay empty. */
+	/** Every event subscription the extension made. */
 	subscriptions: string[];
+	/** Fires before_agent_start as pi does, with fresh or given prompt sections. */
+	beforeAgentStart(ctx: FiredCtx, options?: { messageType?: "user" | "custom"; sections?: Record<string, string> }): Promise<Fired>;
 	tools: string[];
 	/** Runs the tool once, as pi does. */
 	call(params: Record<string, unknown>, ui?: UiSetup): Promise<{ text: string; details: Record<string, unknown> }>;
@@ -132,10 +156,14 @@ export function loadPi(env: NodeJS.ProcessEnv, extension = createTeamWork({ env 
 	const subscriptions: string[] = [];
 	const tools: ToolDefinition[] = [];
 	const confirms: { title: string; message: string }[] = [];
+	const handlers = new Map<string, ((event: unknown, ctx: unknown) => unknown)[]>();
 	const record = (kind: string) => (name: string) => subscriptions.push(`${kind}:${name}`);
 	const pi = {
 		registerTool: (definition: ToolDefinition) => tools.push(definition),
-		on: record("on"),
+		on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
+			subscriptions.push(`on:${name}`);
+			handlers.set(name, [...(handlers.get(name) ?? []), handler]);
+		},
 		events: { on: record("events.on"), emit: () => {} },
 		registerCommand: record("command"),
 		registerShortcut: record("shortcut"),
@@ -150,6 +178,22 @@ export function loadPi(env: NodeJS.ProcessEnv, extension = createTeamWork({ env 
 		subscriptions,
 		tools: tools.map((t) => t.name),
 		confirms,
+		async beforeAgentStart(fired, options = {}) {
+			const sections = { ...(options.sections ?? {}) };
+			const status: Record<string, string | undefined> = {};
+			const event = { type: "before_agent_start", messageType: options.messageType ?? "user", prompt: "hi", systemPrompt: "", systemPromptOptions: { sections } };
+			const ctx = {
+				cwd: fired.cwd,
+				hasUI: fired.hasUI ?? true,
+				ui: { setStatus: (key: string, text: string | undefined) => void (status[key] = text), notify: () => {} },
+				sessionManager: { getSessionId: () => fired.sessionId ?? "session-1", getBranch: () => fired.branch ?? [] },
+			};
+			let result: Fired["result"];
+			for (const handler of handlers.get("before_agent_start") ?? []) {
+				result = ((await handler(event, ctx)) as Fired["result"]) ?? result;
+			}
+			return { sections, result, status };
+		},
 		async call(params, ui = {}) {
 			const ctx = {
 				cwd: ui.cwd ?? tmpdir(),

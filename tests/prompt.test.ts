@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { encode } from "@toon-format/toon";
+import { readDecision, writeDecision } from "../src/decisions.ts";
+import { SECTION, SETUP_MESSAGE } from "../src/prompt.ts";
+import { fakeTtt, gitRepo, loadPi } from "./helpers.ts";
+
+/** A folder with a ttt workspace of the given source, a user, and cycle tasks. */
+function workspace(source: Record<string, unknown> | undefined, tasks: Record<string, unknown>[] = [], user = "wayne930242") {
+	const dir = mkdtempSync(join(tmpdir(), "team-work-ws-"));
+	mkdirSync(join(dir, ".ttt"));
+	writeFileSync(
+		join(dir, ".ttt", "config.toon"),
+		encode({ ...(source ? { source } : {}), teams: { skald: { id: "SKALD", name: "SKALD" } }, users: { [user]: { id: user, email: `${user}@example.com`, displayName: user } } }),
+	);
+	writeFileSync(join(dir, ".ttt", "local.toon"), encode({ current_user: user, team: "skald" }));
+	writeFileSync(join(dir, ".ttt", "cycle.toon"), encode({ cycleId: "c", cycleName: "c", updatedAt: "2026-11-30", tasks }));
+	return dir;
+}
+
+const task = (id: string, localStatus: string, assignee?: string) => ({ id, title: id, status: "x", localStatus, priority: 0, labels: [], ...(assignee ? { assignee } : {}) });
+
+test("an undecided project gets the status line and, once per session, the setup instruction", async () => {
+	const fake = fakeTtt([]);
+	const repo = gitRepo();
+	const pi = loadPi(fake.env);
+	const first = await pi.beforeAgentStart({ cwd: repo.work });
+	assert.equal(first.sections[SECTION], "ttt: undecided");
+	assert.equal(first.result?.message?.customType, SETUP_MESSAGE);
+	assert.equal(first.result?.message?.display, false);
+	const instruction = first.result?.message?.content ?? "";
+	assert.match(instruction, /question tool/);
+	assert.match(instruction, /local ttt board/);
+	assert.match(instruction, /Linear/);
+	assert.match(instruction, /Trello/);
+	assert.match(instruction, /team_work action=setup/);
+	assert.match(instruction, /team_work action=decline/);
+	assert.match(instruction, /once/);
+
+	const second = await pi.beforeAgentStart({ cwd: repo.work });
+	assert.equal(second.sections[SECTION], "ttt: undecided");
+	assert.equal(second.result, undefined, "the instruction is injected once per session");
+	assert.deepEqual(fake.calls(), [], "the prompt hook never runs ttt");
+});
+
+test("a resumed session that already holds the instruction does not get it again", async () => {
+	const fake = fakeTtt([]);
+	const repo = gitRepo();
+	const fired = await loadPi(fake.env).beforeAgentStart({ cwd: repo.work, branch: [{ type: "custom_message", customType: SETUP_MESSAGE, content: "…", display: false }] });
+	assert.equal(fired.result, undefined);
+});
+
+test("the instruction names this repo's GitHub remote as the external option", async () => {
+	const fake = fakeTtt([]);
+	const repo = gitRepo();
+	repo.git(repo.work, "remote", "set-url", "origin", "git@github.com:wayne930242/skald.git");
+	const fired = await loadPi(fake.env).beforeAgentStart({ cwd: repo.work });
+	assert.match(fired.result?.message?.content ?? "", /GitHub issues of wayne930242\/skald/);
+});
+
+test("a declined project gets no instruction and its status says declined", async () => {
+	const fake = fakeTtt([]);
+	const repo = gitRepo();
+	writeDecision(fake.env, repo.work, { state: "declined", at: "2026-11-30" });
+	const fired = await loadPi(fake.env).beforeAgentStart({ cwd: repo.work });
+	assert.equal(fired.sections[SECTION], "ttt: not set up (declined 2026-11-30)");
+	assert.equal(fired.result, undefined);
+});
+
+test("the decision of the main checkout covers its worktrees and subfolders", async () => {
+	const fake = fakeTtt([]);
+	const repo = gitRepo();
+	writeDecision(fake.env, repo.work, { state: "declined", at: "2026-11-30" });
+	const tree = join(repo.root, "tree");
+	repo.git(repo.work, "worktree", "add", "-q", tree, "-b", "other");
+	mkdirSync(join(tree, "sub"));
+	const fired = await loadPi(fake.env).beforeAgentStart({ cwd: join(tree, "sub") });
+	assert.equal(fired.sections[SECTION], "ttt: not set up (declined 2026-11-30)");
+});
+
+test("a folder with a valid .ttt counts as configured without a record, and gets no instruction", async () => {
+	const fake = fakeTtt([]);
+	const dir = workspace({ type: "github", github: { repo: "wayne930242/skald", labels: { in_progress: "status: in progress", in_review: "status: in review" } } }, [
+		task("SKALD-29", "in-progress", "wayne930242"),
+		task("SKALD-30", "in-progress"),
+		task("SKALD-31", "in-progress", "someone-else"),
+		task("SKALD-32", "pending"),
+	]);
+	const fired = await loadPi(fake.env).beforeAgentStart({ cwd: dir });
+	assert.equal(fired.sections[SECTION], "ttt: github wayne930242/skald · you: wayne930242 · in progress: 2 (SKALD-29, SKALD-30) · labels ok");
+	assert.equal(fired.result, undefined);
+	assert.equal(fired.status["team-work"], fired.sections[SECTION], "the user sees the same line in the footer");
+	assert.equal(readDecision(fake.env, dir), undefined, "detection writes no record");
+});
+
+test("the status line names missing forge labels and lists at most three tickets", async () => {
+	const fake = fakeTtt([]);
+	const ids = ["MP-1", "MP-2", "MP-3", "MP-4"];
+	const dir = workspace({ type: "gitlab", gitlab: { project: "group/sub/mp", labels: { in_progress: "Doing" } } }, ids.map((id) => task(id, "in-progress")), "alice");
+	const fired = await loadPi(fake.env).beforeAgentStart({ cwd: dir });
+	assert.equal(fired.sections[SECTION], "ttt: gitlab group/sub/mp · you: alice · in progress: 4 (MP-1, MP-2, MP-3, …) · labels missing: in-review (team_work action=labels)");
+});
+
+test("a local board and a Linear workspace read their team; no source means Linear", async () => {
+	const fake = fakeTtt([]);
+	const local = workspace({ type: "local" }, [], "weihung");
+	assert.equal((await loadPi(fake.env).beforeAgentStart({ cwd: local })).sections[SECTION], "ttt: local board SKALD · you: weihung · in progress: none");
+	const linear = workspace(undefined, [task("SKALD-7", "in-progress")], "weihung");
+	assert.equal((await loadPi(fake.env).beforeAgentStart({ cwd: linear })).sections[SECTION], "ttt: linear team SKALD · you: weihung · in progress: 1 (SKALD-7)");
+});
+
+test("the status line follows a change in .ttt within the session", async () => {
+	const fake = fakeTtt([]);
+	const dir = workspace({ type: "local" }, [], "weihung");
+	const pi = loadPi(fake.env);
+	assert.match((await pi.beforeAgentStart({ cwd: dir })).sections[SECTION] ?? "", /in progress: none/);
+	writeFileSync(join(dir, ".ttt", "cycle.toon"), encode({ cycleId: "c", cycleName: "c", updatedAt: "2026-11-30T01", tasks: [task("SKALD-1", "in-progress")] }));
+	assert.match((await pi.beforeAgentStart({ cwd: dir })).sections[SECTION] ?? "", /in progress: 1 \(SKALD-1\)/);
+});
+
+test("a subagent gets neither the status line nor the instruction", async () => {
+	const fake = fakeTtt([], { PI_SUBAGENT_ID: "child-1" });
+	const repo = gitRepo();
+	const fired = await loadPi(fake.env).beforeAgentStart({ cwd: repo.work });
+	assert.deepEqual(fired.sections, {});
+	assert.equal(fired.result, undefined);
+});
+
+test("a non-interactive run gets the status line but never the instruction", async () => {
+	const fake = fakeTtt([]);
+	const repo = gitRepo();
+	const fired = await loadPi(fake.env).beforeAgentStart({ cwd: repo.work, hasUI: false });
+	assert.equal(fired.sections[SECTION], "ttt: undecided");
+	assert.equal(fired.result, undefined);
+});
+
+test("a run started by a custom message gets the status line but waits for a user prompt to instruct", async () => {
+	const fake = fakeTtt([]);
+	const repo = gitRepo();
+	const pi = loadPi(fake.env);
+	assert.equal((await pi.beforeAgentStart({ cwd: repo.work }, { messageType: "custom" })).result, undefined);
+	assert.equal((await pi.beforeAgentStart({ cwd: repo.work })).result?.message?.customType, SETUP_MESSAGE);
+});
+
+test("the home folder outside git is not a project: no status line, no instruction", async () => {
+	const home = mkdtempSync(join(tmpdir(), "team-work-home-"));
+	const fake = fakeTtt([], { HOME: home });
+	const fired = await loadPi(fake.env).beforeAgentStart({ cwd: home });
+	assert.deepEqual(fired.sections, {});
+	assert.equal(fired.result, undefined);
+});
+
+test("a folder outside git is its own project and can be asked", async () => {
+	const fake = fakeTtt([]);
+	const dir = mkdtempSync(join(tmpdir(), "team-work-plain-"));
+	const fired = await loadPi(fake.env).beforeAgentStart({ cwd: dir });
+	assert.equal(fired.sections[SECTION], "ttt: undecided");
+	assert.equal(fired.result?.message?.customType, SETUP_MESSAGE);
+});

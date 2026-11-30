@@ -1,0 +1,323 @@
+/**
+ * setup, decline, forget: the project's ticket-tracking decision.
+ *
+ * setup runs `ttt init` non-interactively in the checkout's top folder, only
+ * after the user confirmed the exact options in a dialog (without a UI the
+ * preview comes back and nothing runs). On GitHub and GitLab a call without
+ * labels runs nothing: it lists the repo's labels and proposes new names, so
+ * the user can bind or create. Creating needs `ttt init --create-labels`
+ * (ttt 3.20.0); this package never creates a label itself. No argument ever
+ * carries a token value. decline and forget only edit the decision record.
+ */
+
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { readDecision, today, writeDecision } from "../decisions.ts";
+import { candidates, type ExistingLabel, type LabelRole, normalizeColor, propose, readForgeLabels, ROLE_TITLES, sameLabel } from "../labels.ts";
+import type { SetupLabelParam, TeamWorkParams } from "../params.ts";
+import type { Project } from "../project.ts";
+import { TeamWorkRefusal, type Ttt, UPGRADE } from "../ttt.ts";
+import type { Confirmer } from "./handoff.ts";
+import { type ActionResult, tail } from "./types.ts";
+
+export const LABELS_TTT = "3.20.0";
+export const UPGRADE_320 = UPGRADE.replace(/@\^[\d.]+/, `@^${LABELS_TTT}`);
+
+/** Upper case only: a lower-case value (ghp_…, glpat-…) is far more likely a token than a variable name. */
+const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
+const FORGE_ROLES: Record<"github" | "gitlab", LabelRole[]> = { github: ["inProgress", "inReview"], gitlab: ["inProgress", "inReview", "canceled"] };
+const LABEL_FLAGS: Record<LabelRole, string> = { inProgress: "--in-progress-label", inReview: "--in-review-label", canceled: "--canceled-label" };
+
+/** One shell-readable line for the preview; argv itself never passes through a shell. */
+export function shellLine(argv: string[]): string {
+	return argv.map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : JSON.stringify(a))).join(" ");
+}
+
+function needs320(what: string): TeamWorkRefusal {
+	return new TeamWorkRefusal(`${what} needs ttt ≥${LABELS_TTT}. Upgrade with \`${UPGRADE_320}\`; nothing ran.`);
+}
+
+function checkArg(name: string, value: string | undefined): void {
+	if (value?.startsWith("-")) throw new TeamWorkRefusal(`setup: ${name} must not start with "-"; got ${JSON.stringify(value)}.`);
+}
+
+export type ProjectFactory = (cwd: string) => Promise<Project>;
+export type TttFactory = (cwd: string) => Ttt;
+
+interface PlannedLabel {
+	role: LabelRole;
+	name: string;
+	/** Bind an existing label, create a new one, or let ttt decide (the repo's labels could not be read). */
+	mode: "bind" | "create" | "unknown";
+	color?: string;
+	description?: string;
+}
+
+interface Plan {
+	source: NonNullable<TeamWorkParams["source"]>;
+	argv: string[];
+	summary: string[];
+	target?: string;
+	labels: PlannedLabel[];
+	/** `ttt label edit` runs after init for created labels with a color or description. */
+	styleAfter: PlannedLabel[];
+	json: boolean;
+}
+
+function forgeTarget(params: TeamWorkParams, project: Project): { target: string; host?: string } {
+	const source = params.source as "github" | "gitlab";
+	if (params.repo?.trim()) return { target: params.repo.trim(), ...(params.host ? { host: params.host } : {}) };
+	const remote = project.remote;
+	const wantHost = params.host ?? (source === "github" ? "github.com" : "gitlab.com");
+	if (remote && (remote.host === wantHost || (!params.host && remote.host.includes(source)))) {
+		return { target: remote.path, ...(remote.host !== (source === "github" ? "github.com" : "gitlab.com") ? { host: remote.host } : {}) };
+	}
+	throw new TeamWorkRefusal(
+		`setup: origin of ${project.checkout} is not a ${source} repository${remote ? ` (it is ${remote.host}/${remote.path})` : ""}; pass repo${source === "gitlab" ? " (group/project)" : " (owner/name)"} and, for another host, host.`,
+	);
+}
+
+function labelsChoiceResult(params: TeamWorkParams, target: string, existing: { labels: ExistingLabel[] } | { error: string }, roles: LabelRole[]): ActionResult {
+	const list = "labels" in existing ? existing.labels : [];
+	const proposals = propose(list);
+	const found = candidates(list);
+	const lines = [
+		`${params.source} ${target}: setup needs the In Progress and In Review labels${roles.includes("canceled") ? " (and optionally Canceled)" : ""}; nothing ran.`,
+		"",
+		"labels" in existing
+			? `Existing labels (${list.length}):\n${list.map((l) => `- ${l.name}${l.color ? ` (#${l.color})` : ""}${l.description ? `: ${l.description}` : ""}`).join("\n") || "- none"}`
+			: `The repo's labels could not be read: ${existing.error}`,
+		"",
+		"Proposed new labels in this repo's style (adjust names and colors to fit; the user decides):",
+		...roles.map((r) => `- ${ROLE_TITLES[r]}: ${proposals[r].name} (#${proposals[r].color}) — ${proposals[r].description}`),
+		"",
+		...roles.flatMap((r) => (found[r].length > 0 ? [`Existing labels that look like ${ROLE_TITLES[r]}: ${found[r].join(", ")}`] : [])),
+		"Show the user the existing labels beside your proposal and ask, for each status, whether to bind an existing label or create a new one (they may edit the names).",
+		`Then call team_work action=setup source=${params.source} again with labels: { inProgress: { name }, inReview: { name }${roles.includes("canceled") ? ", canceled: { name }" : ""} } (color and description for new ones), and createLabels: true when any is new.`,
+		"Also confirm the user (default: the authenticated login) and the auth mode (cli: the logged-in CLI, default; token: a variable named in tokenEnv).",
+	];
+	return {
+		text: lines.join("\n"),
+		details: { action: "setup", phase: "labels", source: params.source, target, existing: list, proposals, candidates: found, ...("error" in existing ? { labelsError: existing.error } : {}) },
+	};
+}
+
+async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, initHelp: string): Promise<Plan | ActionResult> {
+	const source = params.source as "github" | "gitlab";
+	const { target, host } = forgeTarget(params, project);
+	const roles = FORGE_ROLES[source];
+	const auth = params.auth ?? "cli";
+	if (params.tokenEnv !== undefined && !ENV_NAME.test(params.tokenEnv)) {
+		throw new TeamWorkRefusal("setup: tokenEnv must name an environment variable (like GH_TOKEN), never hold a token; nothing ran.");
+	}
+	if (params.tokenEnv && auth !== "token") throw new TeamWorkRefusal("setup: tokenEnv goes with auth: token.");
+	const chosen = params.labels ?? {};
+	const existing = await readForgeLabels(ttt, source, host, target);
+	if (!chosen.inProgress?.name?.trim() || !chosen.inReview?.name?.trim()) return labelsChoiceResult(params, target, existing, roles);
+	if (chosen.canceled && source !== "gitlab") throw new TeamWorkRefusal("setup: a canceled label is GitLab only (GitHub closes as not planned).");
+
+	const known = "labels" in existing ? existing.labels : undefined;
+	const labels: PlannedLabel[] = [];
+	for (const role of roles) {
+		const choice: SetupLabelParam | undefined = chosen[role];
+		if (!choice?.name?.trim()) continue;
+		const name = choice.name.trim();
+		checkArg(`labels.${role}.name`, name);
+		const mode = known ? (known.some((l) => sameLabel(l.name, name)) ? "bind" : "create") : "unknown";
+		const styled = choice.color !== undefined || choice.description !== undefined;
+		if (styled && mode === "bind") {
+			throw new TeamWorkRefusal(`setup: ${name} already exists, so its color and description stay; change them later with team_work action=labels op=edit. Nothing ran.`);
+		}
+		labels.push({ role, name, mode, ...(choice.color !== undefined ? { color: normalizeColor(choice.color) } : {}), ...(choice.description ? { description: choice.description } : {}) });
+	}
+	const missing = labels.filter((l) => l.mode === "create");
+	if (missing.length > 0 && !params.createLabels) {
+		throw new TeamWorkRefusal(
+			`setup: ${missing.map((l) => JSON.stringify(l.name)).join(", ")} ${missing.length === 1 ? "is" : "are"} not a label of ${target}. Bind an existing label, or pass createLabels: true to create ${missing.length === 1 ? "it" : "them"}. Nothing ran.`,
+		);
+	}
+	if (params.createLabels && !initHelp.includes("--create-labels")) throw needs320("Creating labels at setup (ttt init --create-labels)");
+	const styleAfter = labels.filter((l) => l.mode !== "bind" && (l.color || l.description));
+	if (styleAfter.length > 0) {
+		if (!params.createLabels) throw new TeamWorkRefusal("setup: a label color or description is for a new label: pass createLabels: true.");
+		const labelHelp = await ttt.run(["label", "--help"]);
+		if (!/\bbind\b/.test(labelHelp.stdout + labelHelp.stderr)) throw needs320("Setting a new label's color or description (ttt label edit)");
+	}
+
+	const json = initHelp.includes("--json");
+	const argv = [
+		"init",
+		"--source",
+		source,
+		"-y",
+		source === "github" ? "--repo" : "--project",
+		target,
+		...(host ? ["--host", host] : []),
+		...(params.key ? ["--key", params.key] : []),
+		...(params.user ? ["--user", params.user] : []),
+		...labels.flatMap((l) => [LABEL_FLAGS[l.role], l.name]),
+		"--auth",
+		auth,
+		...(params.tokenEnv ? ["--token-env", params.tokenEnv] : []),
+		...(params.createLabels ? ["--create-labels"] : []),
+		...(json ? ["--json"] : []),
+	];
+	const describe = (l: PlannedLabel) =>
+		l.mode === "bind" ? `${l.name} (bind existing)` : `${l.name} (${l.mode === "create" ? "create" : "create if missing"}${l.color ? `, color ${l.color}` : ""})`;
+	const tokenNote = auth === "token" ? `token from $${params.tokenEnv ?? (source === "github" ? "GH_TOKEN" : "GITLAB_TOKEN")}, read by ttt at each request` : "cli (the logged-in " + (source === "github" ? "gh" : "glab") + ")";
+	const summary = [
+		`Source: ${source}`,
+		`${source === "github" ? "Repo" : "Project"}: ${target}${host ? ` on ${host}` : ""}`,
+		`User: ${params.user ?? "the authenticated login"}`,
+		...roles.map((r) => {
+			const l = labels.find((x) => x.role === r);
+			return `${ROLE_TITLES[r]} label: ${l ? describe(l) : "none"}`;
+		}),
+		`Auth: ${tokenNote}`,
+	];
+	return { source, argv, summary, target, labels, styleAfter, json };
+}
+
+function planOther(params: TeamWorkParams, env: NodeJS.ProcessEnv): Plan {
+	const source = params.source as "local" | "linear" | "trello";
+	if (params.labels || params.createLabels) throw new TeamWorkRefusal(`setup: labels and createLabels are for GitHub and GitLab, not ${source}.`);
+	if (params.auth || params.tokenEnv) throw new TeamWorkRefusal(`setup: auth and tokenEnv are for GitHub and GitLab, not ${source}.`);
+	checkArg("team", params.team);
+	checkArg("user", params.user);
+	if (source === "linear" && !env.LINEAR_API_KEY?.trim() && !env.LINEAR_ACCESS_TOKEN?.trim()) {
+		throw new TeamWorkRefusal(
+			"setup of Linear reads its key from LINEAR_API_KEY (or LINEAR_ACCESS_TOKEN) in pi's environment, which is not set. Have the user store the key with your secret tool into their shell profile or .ttt/.env, never in a tool argument, then restart pi and call setup again. Nothing ran.",
+		);
+	}
+	if (source === "trello" && (!env.TRELLO_API_KEY?.trim() || !env.TRELLO_TOKEN?.trim())) {
+		throw new TeamWorkRefusal(
+			"setup of Trello reads TRELLO_API_KEY and TRELLO_TOKEN from pi's environment, and at least one is not set. Have the user store them with your secret tool, never in a tool argument, then restart pi and call setup again. Nothing ran.",
+		);
+	}
+	const argv = ["init", "--source", source, "-y", ...(params.team ? ["--team", params.team] : []), ...(params.user ? ["--user", params.user] : [])];
+	const summary = [
+		`Source: ${source === "local" ? "local board (.ttt/local, no account)" : source}`,
+		`${source === "local" ? "Board key" : source === "linear" ? "Team" : "Board"}: ${params.team ?? (source === "local" ? "the folder name upper-cased" : "ttt's default")}`,
+		`User: ${params.user ?? (source === "local" ? "your OS user name" : "ttt's default")}`,
+		...(source === "local" ? [] : [`Auth: ${source === "linear" ? "LINEAR_API_KEY" : "TRELLO_API_KEY and TRELLO_TOKEN"} from the environment`]),
+	];
+	return { source, argv, summary, ...(params.team ? { target: params.team } : {}), labels: [], styleAfter: [], json: false };
+}
+
+interface InitJson {
+	labels?: Record<string, { name?: string; action?: string } | null>;
+	user?: string;
+	repo?: string;
+	project?: string;
+}
+
+function parseInitJson(stdout: string): InitJson | undefined {
+	const start = stdout.indexOf("{");
+	if (start < 0) return undefined;
+	try {
+		const doc = JSON.parse(stdout.slice(start));
+		return typeof doc === "object" && doc !== null ? (doc as InitJson) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+async function gitignored(ttt: Ttt, project: Project): Promise<string> {
+	if (!project.git) return "Not a git repository: there is no .gitignore to check.";
+	const check = await ttt.exec("git", ["check-ignore", "-q", ".ttt/config.toon"]);
+	return check.code === 0
+		? ".ttt/ is ignored by git."
+		: ".ttt/ is NOT ignored by git: add `.ttt/` to .gitignore before committing, so the workspace (and any .ttt/.env) stays out of the repository.";
+}
+
+export interface SetupDeps {
+	env: NodeJS.ProcessEnv;
+	cwd: string;
+	project: ProjectFactory;
+	ttt: TttFactory;
+	ui: Confirmer;
+}
+
+export async function setup(params: TeamWorkParams, deps: SetupDeps): Promise<ActionResult> {
+	if (!params.source) throw new TeamWorkRefusal("setup needs source: github, gitlab, linear, trello, or local.");
+	const project = await deps.project(deps.cwd);
+	const ttt = deps.ttt(project.checkout);
+	const help = await ttt.run(["init", "--help"]);
+	const initHelp = help.stdout + help.stderr;
+	const planned = params.source === "github" || params.source === "gitlab" ? await planForge(params, project, ttt, initHelp) : planOther(params, deps.env);
+	if (!("argv" in planned)) return planned;
+	const plan = planned;
+
+	const replaces = existsSync(join(project.checkout, ".ttt", "config.toon"));
+	if (replaces) plan.argv.push("--force");
+	const commands = [plan.argv, ...plan.styleAfter.map((l) => labelEditArgv(l))].map((a) => `ttt ${shellLine(a)}`);
+	const message = [
+		`Set up ttt in ${project.checkout}:`,
+		"",
+		...plan.summary,
+		...(replaces ? [`This replaces the existing .ttt config${plan.source === "local" ? " (the local board's issues are kept)" : ""}.`] : []),
+		"",
+		"Runs:",
+		...commands,
+	].join("\n");
+	const base = { action: "setup", source: plan.source, checkout: project.checkout, argv: plan.argv, commands };
+	if (!deps.ui.hasUI) {
+		return { text: `${message}\n\nNo UI to confirm in: nothing ran. Show this to the user; call setup again from an interactive session.`, details: { ...base, ran: false } };
+	}
+	if (!(await deps.ui.confirm("Set up ticket tracking with ttt?", message))) {
+		return { text: `The user did not confirm; nothing ran. Ask which option to change, then call setup again.\n\n${message}`, details: { ...base, ran: false } };
+	}
+
+	const run = await ttt.ok(plan.argv, "ttt init");
+	const result = plan.json ? parseInitJson(run.stdout) : undefined;
+	const reported = Object.values(result?.labels ?? {}).filter((l): l is { name: string; action: string } => typeof l?.name === "string" && typeof l?.action === "string");
+	const styled: string[] = [];
+	for (const label of plan.styleAfter) {
+		const action = reported.find((r) => sameLabel(r.name, label.name))?.action;
+		if (action === "bound") continue; // It existed after all: its look stays the user's.
+		await ttt.ok(labelEditArgv(label), `ttt label edit ${label.name}`);
+		styled.push(label.name);
+	}
+	const ignore = await gitignored(ttt, project);
+	writeDecision(deps.env, project.key, { state: "configured", source: plan.source, ...(plan.target ? { target: plan.target } : {}), at: today() });
+
+	const lines = [
+		`ttt is set up in ${project.checkout} (${plan.source}${plan.target ? ` ${plan.target}` : ""}); the decision is recorded for ${project.key}.`,
+		...(reported.length > 0 ? [`Labels: ${reported.map((r) => `${r.name}: ${r.action}`).join(", ")}.`] : []),
+		...(styled.length > 0 ? [`Set color/description: ${styled.join(", ")}.`] : []),
+		ignore,
+		plan.source === "local" ? "Next: `ttt create -t <title>` adds a ticket." : "Next: run `ttt sync` before the first claim.",
+		"",
+		"ttt init said:",
+		tail(run.stdout || run.stderr),
+	];
+	return { text: lines.join("\n"), details: { ...base, ran: true, labels: reported, styled, ignored: ignore.startsWith(".ttt/ is ignored") } };
+}
+
+function labelEditArgv(label: PlannedLabel): string[] {
+	return ["label", "edit", label.name, ...(label.color ? ["--color", label.color] : []), ...(label.description ? ["--description", label.description] : [])];
+}
+
+export async function decline(deps: Pick<SetupDeps, "env" | "cwd" | "project">): Promise<ActionResult> {
+	const project = await deps.project(deps.cwd);
+	const at = today();
+	writeDecision(deps.env, project.key, { state: "declined", at });
+	const hasTtt = existsSync(join(project.checkout, ".ttt"));
+	return {
+		text: `Recorded: no ticket tracking for ${project.key} (declined ${at}); no session asks again.${hasTtt ? " A .ttt workspace is still here and keeps working; remove it yourself if it should go." : ""} To change this later: team_work action=setup or action=forget.`,
+		details: { action: "decline", project: project.key, at },
+	};
+}
+
+export async function forget(deps: Pick<SetupDeps, "env" | "cwd" | "project">): Promise<ActionResult> {
+	const project = await deps.project(deps.cwd);
+	const previous = readDecision(deps.env, project.key);
+	writeDecision(deps.env, project.key, undefined);
+	return {
+		text: previous
+			? `Forgot the ${previous.state} decision for ${project.key}; the next session asks again (unless a .ttt workspace is here). Nothing in .ttt changed.`
+			: `${project.key} had no recorded decision; nothing changed.`,
+		details: { action: "forget", project: project.key, previous: previous ?? null },
+	};
+}
+

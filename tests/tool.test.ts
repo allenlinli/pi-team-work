@@ -8,18 +8,23 @@ import { CAPS, capsToon, fakeTtt, loadPi, showToon } from "./helpers.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-test("the package registers one tool, team_work, and no event handler, command, or shortcut", () => {
+test("the package registers one tool, team_work, and only the read-only prompt hook: no command or shortcut", () => {
 	const pi = loadPi({}, extension);
 	assert.deepEqual(pi.tools, [TOOL_NAME]);
-	assert.deepEqual(pi.subscriptions, []);
+	assert.deepEqual(pi.subscriptions, ["on:before_agent_start"]);
 	assert.equal(pi.tool.description, DESCRIPTION);
 });
 
-test("no source file subscribes to a pi event", () => {
+test("only src/prompt.ts subscribes to a pi event, and it cannot run ttt or write the tracker", () => {
 	const files = (dir: string): string[] =>
 		readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith(".ts") ? [join(dir, e.name)] : []));
 	for (const file of files("src")) {
 		const source = readFileSync(join(root, file), "utf8");
+		if (file === join("src", "prompt.ts")) {
+			assert.deepEqual([...source.matchAll(/\bpi\.on\(\s*"([a-z_]+)"/g)].map((m) => m[1]), ["before_agent_start"]);
+			assert.doesNotMatch(source, /from "\.\/(ttt|actions\/[a-z]+)\.ts"/, "the prompt hook imports no runner or action");
+			continue;
+		}
 		assert.doesNotMatch(source, /\bpi\.(on|events\.on)\s*\(/, `${file} subscribes to an event`);
 	}
 });

@@ -1,0 +1,107 @@
+/** The team_work tool's parameters: the schema pi shows the model, and its TypeScript shape. */
+
+import { StringEnum } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+
+export const TICKET_ACTIONS = ["start", "handoff", "pickup", "close"] as const;
+export const PROJECT_ACTIONS = ["setup", "decline", "forget", "labels"] as const;
+export const SOURCES = ["github", "gitlab", "linear", "trello", "local"] as const;
+export const LABEL_OPS = ["list", "create", "edit", "bind"] as const;
+export const BIND_ROLES = ["in-progress", "in-review", "canceled"] as const;
+
+const TestRun = Type.Object({
+	command: Type.String({ description: "The command as it ran, with its filter." }),
+	sha: Type.String({ description: "The commit it ran on: the head or an ancestor." }),
+	result: StringEnum(["pass", "fail"] as const),
+});
+
+const SetupLabel = Type.Object({
+	name: Type.String({ description: "An existing label to bind, or a new one to create (with createLabels)." }),
+	color: Type.Optional(Type.String({ description: "A new label's color, six hex digits." })),
+	description: Type.Optional(Type.String({ description: "A new label's description." })),
+});
+
+export const Params = Type.Object({
+	action: StringEnum([...TICKET_ACTIONS, ...PROJECT_ACTIONS], {
+		description: "Ticket: start, handoff, pickup, close. Project: setup, decline, forget, labels.",
+	}),
+	ticket: Type.Optional(Type.String({ description: "start, handoff, pickup, close: the ticket: KEY-42, 42, owner/repo#42, or its issue URL." })),
+	order: Type.Optional(
+		Type.String({ description: "start: `auto` or a work order id to claim into. handoff: a local work order that holds the ticket." }),
+	),
+	project: Type.Optional(Type.String({ description: "start: the project for order `auto`." })),
+	branch: Type.Optional(Type.String({ description: "handoff: the work branch, pushed to origin." })),
+	head: Type.Optional(Type.String({ description: "handoff: the sha origin/<branch> holds." })),
+	next: Type.Optional(Type.String({ description: "handoff: the one next step, on one line." })),
+	reviewedHead: Type.Optional(Type.String({ description: "handoff: the head the review saw; goes with review." })),
+	review: Type.Optional(Type.String({ description: 'handoff: the review verdict, e.g. "P0/P1=0"; goes with reviewedHead.' })),
+	tests: Type.Optional(Type.Array(TestRun, { description: "handoff: test runs you ran on the head or an ancestor." })),
+	blockers: Type.Optional(Type.Array(Type.String(), { description: "handoff: one line each." })),
+	pr: Type.Optional(Type.Integer({ description: "handoff: an open pull request of the branch in the ticket's repository." })),
+	release: Type.Optional(Type.Boolean({ description: "handoff: release your claim (assignment and label) before the post, so another user can claim." })),
+	message: Type.Optional(Type.String({ description: "close: the completion comment for a standalone ticket." })),
+	mergedSha: Type.Optional(
+		Type.String({ description: "close: the merge commit. Required for a ticket in a work order; for a standalone ticket, the commit to record." }),
+	),
+	source: Type.Optional(StringEnum(SOURCES, { description: "setup: the tracker the user chose." })),
+	repo: Type.Optional(Type.String({ description: "setup: the GitHub owner/name or GitLab group/project; default: origin's." })),
+	host: Type.Optional(Type.String({ description: "setup: a GitHub or GitLab host other than github.com or gitlab.com." })),
+	user: Type.Optional(Type.String({ description: "setup: the user's login (forges; default the authenticated one), email (Linear), or name (local)." })),
+	team: Type.Optional(Type.String({ description: "setup: the local board's key (MP), the Linear team, or the Trello board." })),
+	key: Type.Optional(Type.String({ description: "setup: a forge's ticket key (default the repo name upper-cased)." })),
+	labels: Type.Optional(
+		Type.Object(
+			{ inProgress: Type.Optional(SetupLabel), inReview: Type.Optional(SetupLabel), canceled: Type.Optional(SetupLabel) },
+			{ description: "setup on GitHub or GitLab: the labels the user chose for In Progress, In Review, and (GitLab) Canceled." },
+		),
+	),
+	createLabels: Type.Optional(Type.Boolean({ description: "setup: create the labels the repo lacks (ttt init --create-labels)." })),
+	auth: Type.Optional(StringEnum(["cli", "token"] as const, { description: "setup on a forge: the logged-in gh/glab (cli, default) or a token from tokenEnv." })),
+	tokenEnv: Type.Optional(Type.String({ description: "setup with auth token: the NAME of the environment variable holding the token, never the token." })),
+	op: Type.Optional(StringEnum(LABEL_OPS, { description: "labels: list, create, edit, or bind." })),
+	name: Type.Optional(Type.String({ description: "labels: the label to create, edit, or bind." })),
+	newName: Type.Optional(Type.String({ description: "labels edit: the label's new name." })),
+	color: Type.Optional(Type.String({ description: "labels create or edit: six hex digits." })),
+	description: Type.Optional(Type.String({ description: "labels create or edit: the label's description." })),
+	role: Type.Optional(StringEnum(BIND_ROLES, { description: "labels bind: the status the label stands for." })),
+});
+
+export interface SetupLabelParam {
+	name: string;
+	color?: string;
+	description?: string;
+}
+
+export interface TeamWorkParams {
+	action: (typeof TICKET_ACTIONS)[number] | (typeof PROJECT_ACTIONS)[number];
+	ticket?: string;
+	order?: string;
+	project?: string;
+	branch?: string;
+	head?: string;
+	next?: string;
+	reviewedHead?: string;
+	review?: string;
+	tests?: { command: string; sha: string; result: "pass" | "fail" }[];
+	blockers?: string[];
+	pr?: number;
+	release?: boolean;
+	message?: string;
+	mergedSha?: string;
+	source?: (typeof SOURCES)[number];
+	repo?: string;
+	host?: string;
+	user?: string;
+	team?: string;
+	key?: string;
+	labels?: { inProgress?: SetupLabelParam; inReview?: SetupLabelParam; canceled?: SetupLabelParam };
+	createLabels?: boolean;
+	auth?: "cli" | "token";
+	tokenEnv?: string;
+	op?: (typeof LABEL_OPS)[number];
+	name?: string;
+	newName?: string;
+	color?: string;
+	description?: string;
+	role?: (typeof BIND_ROLES)[number];
+}
