@@ -207,3 +207,29 @@ for (const [source, project] of [
 		assert.equal(inits(ok.fake).length, 1);
 	});
 }
+
+// ---- a full Linear or Trello setup that shares the project can become a personal init if project.toon appears before the run
+
+test("a Linear setup that passes --share-project needs ttt ≥3.21.1; without sharing 3.21.0 is enough", async () => {
+	const repo = gitRepo();
+	const env = { LINEAR_API_KEY: "lin_x" };
+	const old = fakeTtt([{ match: ["--version"], stdout: VERSION_321 }, { match: ["init"], stdout: "ok" }], env);
+	const oldPi = loadPi(old.env, createTeamWork({ env: old.env, runner: routingRunner }));
+	await assert.rejects(oldPi.call({ action: "setup", source: "linear", team: "ENG", shareProject: true }, { cwd: repo.work, answer: true }), /needs ttt ≥3\.21\.1/);
+	assert.equal(oldPi.confirms.length, 0);
+	await oldPi.call({ action: "setup", source: "linear", team: "ENG" }, { cwd: repo.work, answer: true });
+	assert.ok(inits(old).at(-1)?.includes("--no-share-project"));
+	const fresh = fakeTtt([{ match: ["--version"], stdout: VERSION_3211 }, { match: ["init"], stdout: "ok" }], env);
+	const freshPi = loadPi(fresh.env, createTeamWork({ env: fresh.env, runner: routingRunner }));
+	await freshPi.call({ action: "setup", source: "linear", team: "ENG", shareProject: true }, { cwd: repo.work, answer: true });
+	assert.ok(inits(fresh).at(-1)?.includes("--share-project"));
+});
+
+test("a Trello setup that passes --share-project needs ttt ≥3.21.1", async () => {
+	const repo = gitRepo();
+	const resolved = JSON.stringify({ board: { id: "b1", name: "Board" }, member: { id: "m1", username: "bob" } });
+	const fake = fakeTtt([{ match: ["--version"], stdout: VERSION_321 }, { match: ["init", "--resolve"], stdout: resolved }, { match: ["init"], stdout: "ok" }], { TRELLO_API_KEY: "k", TRELLO_TOKEN: "t" });
+	const pi = loadPi(fake.env, createTeamWork({ env: fake.env, runner: routingRunner }));
+	await assert.rejects(pi.call({ action: "setup", source: "trello", team: "Board", user: "bob", shareProject: true }, { cwd: repo.work, answer: true }), /needs ttt ≥3\.21\.1/);
+	assert.equal(pi.confirms.length, 0);
+});

@@ -252,15 +252,18 @@ function requireTrelloKeys(vars: NodeJS.ProcessEnv): void {
  * shared target itself so ttt can pin it as confirmed. No label, key, or share
  * flag: the team's settings are not changed.
  */
+/** ttt before 3.21.1 may take a Linear team or Trello board from project.toon unchecked against the confirmed one. */
+function needsPersonalTeam(source: string, what: string): TeamWorkRefusal {
+	return new TeamWorkRefusal(
+		`setup: ${what} ${source} target needs ttt ≥${PERSONAL_TEAM_TTT}, which checks the team or board against the one you confirm. Upgrade with \`${UPGRADE.replace(/@\^[\d.]+/, `@^${PERSONAL_TEAM_TTT}`)}\`; nothing ran.`,
+	);
+}
+
 function planPersonal(params: TeamWorkParams, shared: SharedProject, file: string, vars: NodeJS.ProcessEnv, version: string | undefined): Plan {
 	const fixed = `the shared project in ${file}`;
 	// ttt 3.21.0 checks a forge's repo and host at run time, but on a first personal init it takes a Linear
 	// team or Trello board from project.toon as it reads it then, unchecked against the target confirmed here.
-	if ((shared.source === "linear" || shared.source === "trello") && !atLeast(version, PERSONAL_TEAM_TTT)) {
-		throw new TeamWorkRefusal(
-			`setup: personal setup of a shared ${shared.source} target needs ttt ≥${PERSONAL_TEAM_TTT}, which checks the team or board against the one you confirm. Upgrade with \`${UPGRADE.replace(/@\^[\d.]+/, `@^${PERSONAL_TEAM_TTT}`)}\`; nothing ran.`,
-		);
-	}
+	if ((shared.source === "linear" || shared.source === "trello") && !atLeast(version, PERSONAL_TEAM_TTT)) throw needsPersonalTeam(shared.source, "personal setup of a shared");
 	if (params.source && params.source !== shared.source) {
 		throw new TeamWorkRefusal(`setup: ${file} sets ${describeShared(shared)}; personal setup cannot switch to ${params.source}. Nothing ran.`);
 	}
@@ -587,6 +590,11 @@ export async function setup(raw: TeamWorkParams, deps: SetupDeps): Promise<Actio
 
 	const paths = await filePaths(ttt, workspace.dir, version);
 	const share = shareChoice(params, version, paths);
+	// Sharing a Linear or Trello project can turn into ttt's personal init if project.toon appears before the
+	// run (another clone, a pull): the same version gate as personal-only setup, decided here, not by the file.
+	if ((plan.source === "linear" || plan.source === "trello") && (personalOnly || share.flag === "--share-project") && !atLeast(version, PERSONAL_TEAM_TTT)) {
+		throw needsPersonalTeam(plan.source, personalOnly ? "personal setup of a shared" : "sharing the project settings of a");
+	}
 	if (share.flag) plan.argv.push(share.flag);
 	const personal = dirname(paths.config) !== workspace.dir ? dirname(paths.config) : undefined;
 	// ttt init refuses to overwrite your config or local settings without --force, wherever they live.
