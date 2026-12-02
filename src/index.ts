@@ -79,7 +79,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 				required(params, ["risk"]);
 				return declare(ttt, ticket, params.risk ?? "", ui, signal);
 			case "pickup":
-				return pickup(ttt, { ...params, ticket });
+				return pickup(ttt, { ticket, readsRisk: checked.get(cwd)?.features.includes("risk-declaration") === true });
 			default:
 				return close(ttt, { ...params, ticket });
 		}

@@ -255,6 +255,7 @@ test("pickup prints the latest declaration even when it came without a handoff",
 test("pickup of a ticket without a handoff says so", async () => {
 	const { text, details } = await loadPi(pickupFake(undefined).env).call({ action: "pickup", ticket: "42" });
 	assert.match(text, /SKALD-42 has no handoff to pick up/);
+	assert.match(text, /cannot report.*risk.*risk-declaration/);
 	assert.equal(details.handoff, null);
 });
 
