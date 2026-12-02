@@ -3,7 +3,7 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 
-export const TICKET_ACTIONS = ["start", "handoff", "pickup", "close"] as const;
+export const TICKET_ACTIONS = ["start", "handoff", "declare", "pickup", "close"] as const;
 export const PROJECT_ACTIONS = ["setup", "decline", "forget", "labels"] as const;
 export const SOURCES = ["github", "gitlab", "linear", "trello", "local"] as const;
 export const LABEL_OPS = ["list", "create", "edit", "bind"] as const;
@@ -23,16 +23,16 @@ const SetupLabel = Type.Object({
 
 export const Params = Type.Object({
 	action: StringEnum([...TICKET_ACTIONS, ...PROJECT_ACTIONS], {
-		description: "Ticket: start, handoff, pickup, close. Project: setup, decline, forget, labels.",
+		description: "Ticket: start, handoff, declare, pickup, close. Project: setup, decline, forget, labels.",
 	}),
-	ticket: Type.Optional(Type.String({ description: "start, handoff, pickup, close: the ticket: KEY-42, 42, owner/repo#42, or its issue URL." })),
+	ticket: Type.Optional(Type.String({ description: "start, handoff, declare, pickup, close: the ticket: KEY-42, 42, owner/repo#42, or its issue URL." })),
 	order: Type.Optional(
 		Type.String({ description: "start: `auto` or a work order id to claim into. handoff: a local work order that holds the ticket." }),
 	),
 	project: Type.Optional(Type.String({ description: "start: the project for order `auto`." })),
 	branch: Type.Optional(Type.String({ description: "handoff: the work branch, pushed to origin." })),
 	head: Type.Optional(Type.String({ description: "handoff: the sha origin/<branch> holds." })),
-	risk: Type.Optional(Type.String({ description: "Worker's risk at the final head: <light|medium|heavy> @ <sha40> | scope: <who and what changes, up to 160 characters> | signals: <1–6 items, up to 80 characters each, separated by ; >." })),
+	risk: Type.Optional(Type.String({ description: "handoff (optional), declare (required): worker's risk at the final head: <light|medium|heavy> @ <sha40> | scope: <who and what changes, up to 160 characters> | signals: <1–6 items, up to 80 characters each, separated by ; >." })),
 	next: Type.Optional(Type.String({ description: "handoff: the one next step, on one line." })),
 	reviewedHead: Type.Optional(Type.String({ description: "handoff: the head the review saw; goes with review." })),
 	review: Type.Optional(Type.String({ description: 'handoff: the review verdict, e.g. "P0/P1=0"; goes with reviewedHead.' })),

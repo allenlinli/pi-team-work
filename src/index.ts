@@ -4,13 +4,13 @@
  * through ttt (team-toon-tack). Its one event handler, the prompt hook in
  * prompt.ts, only reads local files: a todo replay, a compaction, or any
  * session event can never post or write. A comment is written only by the
- * handoff action, and setup and label writes run only after the user
+ * handoff or declare action, and setup and label writes run only after the user
  * confirmed them in the same call. It needs neither sb nor a subagent host.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { close } from "./actions/close.ts";
-import { type Confirmer, handoff } from "./actions/handoff.ts";
+import { type Confirmer, declare, handoff } from "./actions/handoff.ts";
 import { labels } from "./actions/labels.ts";
 import { pickup } from "./actions/pickup.ts";
 import { decline, forget, LABELS_TTT, setup } from "./actions/setup.ts";
@@ -30,6 +30,7 @@ export const DESCRIPTION = [
 	`Work a tracker ticket (GitHub, GitLab, Linear, Trello, or a local board) through ttt (team-toon-tack >= ${REQUIRED_TTT}), run in the current ttt workspace.`,
 	"action=start reads the ticket at its source with its latest handoff, then claims it with `ttt claim` (order and project put the claim in a work order); it returns a todo seed for you to add with your todo tool, passing its metadata unchanged to todo create, and a refused claim is reported, never retried.",
 	"action=handoff has ttt build and verify a handoff comment (head = origin/<branch>, reviewed head and test runs on that head or its ancestors, PR, order), shows it to the user, and posts it only when the user confirms; without a UI it returns the preview and posts nothing. Include the worker's functional risk declaration at the final head when the project uses risk. Pass only evidence you ran: verified commits, test runs, review verdicts, blockers, and one next step.",
+	"action=declare previews the worker's new risk declaration and posts only after confirmation. Re-declare at each new head, including review fixes; if review widened the feature, report the wider scope.",
 	"action=pickup is read-only: the latest handoff and whether its head and reviewed head are still origin/<branch> after a fetch; it claims nothing.",
 	"action=close completes the ticket: one a local work order holds closes only from the copy that writes the order (`ttt order close --merged <mergedSha>`), else it refuses and names who writes it; a standalone ticket closes with `ttt done -m <message>`.",
 	"Never close tickets from a todo list or a status board, and never use gh/glab issue commands for these steps.",
@@ -64,7 +65,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 		required(params, ["ticket"]);
 		const ticket = params.ticket ?? "";
 		if (!checked.has(cwd)) checked.set(cwd, await checkCapabilities(ttt));
-		if (params.action === "handoff" && params.risk !== undefined && !checked.get(cwd)?.features.includes("risk-declaration")) {
+		if ((params.action === "declare" || (params.action === "handoff" && params.risk !== undefined)) && !checked.get(cwd)?.features.includes("risk-declaration")) {
 			checked.delete(cwd);
 			throw new TeamWorkRefusal("This ttt lacks risk-declaration. Install a ttt build with that feature before submitting a worker's risk; nothing posted.");
 		}
@@ -74,6 +75,9 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 			case "handoff":
 				required(params, ["branch", "head", "next"]);
 				return handoff(ttt, { ...params, ticket, branch: params.branch ?? "", head: params.head ?? "", next: params.next ?? "" }, ui, signal);
+			case "declare":
+				required(params, ["risk"]);
+				return declare(ttt, ticket, params.risk ?? "", ui, signal);
 			case "pickup":
 				return pickup(ttt, { ...params, ticket });
 			default:
@@ -121,13 +125,14 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 						break;
 					case "start":
 					case "handoff":
+					case "declare":
 					case "pickup":
 					case "close":
 						result = await ticketAction(params, createTtt(runner, env, ctx.cwd, signal), ctx.cwd, ui, signal);
 						break;
 					default:
 						throw new TeamWorkRefusal(
-							`Unknown action ${String((params as { action: unknown }).action)}: use start, handoff, pickup, close, setup, decline, forget, or labels.`,
+							`Unknown action ${String((params as { action: unknown }).action)}: use start, handoff, declare, pickup, close, setup, decline, forget, or labels.`,
 						);
 				}
 				return { content: [{ type: "text", text: result.text }], details: result.details };

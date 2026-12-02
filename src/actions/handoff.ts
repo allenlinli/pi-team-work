@@ -3,7 +3,7 @@
  * user reads it in a confirm dialog, and only a yes posts it, with the
  * preview's digest and time so ttt posts exactly what was shown. Without a
  * UI the preview comes back and nothing posts. This is the only action that
- * writes a comment.
+ * path shared by both comment actions.
  */
 
 import { decode } from "@toon-format/toon";
@@ -78,11 +78,20 @@ export function parsePreview(raw: string): Preview | undefined {
 }
 
 export async function handoff(ttt: Ttt, params: HandoffParams, ui: Confirmer, signal?: AbortSignal): Promise<ActionResult> {
-	const args = handoffArgs(params);
-	const dry = await ttt.ok([...args, "--dry-run", "--toon"], `ttt handoff ${params.ticket}`);
+	return confirmPost(ttt, "handoff", params.ticket, handoffArgs(params), ui, params.release, signal);
+}
+
+export function declare(ttt: Ttt, ticket: string, risk: string, ui: Confirmer, signal?: AbortSignal): Promise<ActionResult> {
+	return confirmPost(ttt, "declare", ticket, ["declare", ticket, "--risk", risk], ui, false, signal);
+}
+
+async function confirmPost(ttt: Ttt, action: "handoff" | "declare", ticket: string, args: string[], ui: Confirmer, release?: boolean, signal?: AbortSignal): Promise<ActionResult> {
+	const what = `ttt ${action} ${ticket}`;
+	const noun = action === "handoff" ? "handoff" : "risk declaration";
+	const dry = await ttt.ok([...args, "--dry-run", "--toon"], what);
 	const preview = parsePreview(dry.stdout);
-	if (!preview) throw new TeamWorkRefusal(`ttt handoff --dry-run --toon printed no preview this package can read; nothing posted.`);
-	const base = { action: "handoff", ticket: params.ticket, digest: preview.digest, at: preview.at, body: preview.body };
+	if (!preview) throw new TeamWorkRefusal(`ttt ${action} --dry-run --toon printed no preview this package can read; nothing posted.`);
+	const base = { action, ticket, digest: preview.digest, at: preview.at, body: preview.body };
 
 	if (!ui.hasUI) {
 		return {
@@ -90,16 +99,16 @@ export async function handoff(ttt: Ttt, params: HandoffParams, ui: Confirmer, si
 			details: { ...base, posted: false, reason: "no-ui" },
 		};
 	}
-	const releaseNote = params.release ? "\n\nPosting first releases your claim on the ticket (your assignment, and its label when nobody else is assigned)." : "";
-	const yes = await ui.confirm(`Post this handoff to ${params.ticket}?`, `${preview.body}${releaseNote}`, { signal });
+	const releaseNote = release ? "\n\nPosting first releases your claim on the ticket (your assignment, and its label when nobody else is assigned)." : "";
+	const yes = await ui.confirm(`Post this ${noun} to ${ticket}?`, `${preview.body}${releaseNote}`, { signal });
 	if (!yes) {
-		return { text: "The user declined the handoff: nothing was posted.", details: { ...base, posted: false, reason: "declined" } };
+		return { text: `The user declined the ${noun}: nothing was posted.`, details: { ...base, posted: false, reason: "declined" } };
 	}
-	const post = await ttt.ok([...args, "--digest", preview.digest, "--at", preview.at], `ttt handoff ${params.ticket}`);
+	const post = await ttt.ok([...args, "--digest", preview.digest, "--at", preview.at], what);
 	const said = [post.stderr, post.stdout].filter((s) => s.trim()).join("\n");
 	const already = /posted already/i.test(said);
 	return {
-		text: already ? `The same handoff (ticket, head, next step) is on ${params.ticket} already; nothing new was posted.\n${tail(said)}` : `Handoff posted to ${params.ticket}.\n${tail(said)}`,
+		text: already ? `The same ${noun} is on ${ticket} already; nothing new was posted.\n${tail(said)}` : `${action === "handoff" ? "Handoff" : "Risk declaration"} posted to ${ticket}.\n${tail(said)}`,
 		details: { ...base, posted: !already, ...(already ? { reason: "already-posted" } : {}) },
 	};
 }

@@ -185,6 +185,18 @@ test("requesting risk on an older ttt refuses before previewing a comment", asyn
 	assert.deepEqual(fake.work(), []);
 });
 
+test("declare sends the exact preview digest only after a yes; decline and headless do not post", async () => {
+	for (const ui of [{ answer: true, hasUI: true }, { answer: false, hasUI: true }, { answer: true, hasUI: false }]) {
+		const fake = fakeTtt([RISK_CAPS, { match: ["declare", "--dry-run"], stdout: encode(PREVIEW) }, { match: ["declare", "--digest"], stdout: "posted" }]);
+		const pi = loadPi(fake.env);
+		const { details } = await pi.call({ action: "declare", ticket: "42", risk: RISK }, ui);
+		const args = ["declare", "42", "--risk", RISK];
+		assert.deepEqual(fake.work(), [[...args, "--dry-run", "--toon"], ...(ui.answer && ui.hasUI ? [[...args, "--digest", PREVIEW.digest, "--at", PREVIEW.at]] : [])]);
+		assert.equal(details.posted, ui.answer && ui.hasUI);
+		if (ui.hasUI) assert.equal(pi.confirms[0]?.message, PREVIEW.comment[0].body);
+	}
+});
+
 // ---- pickup
 
 function pickupFake(handoff: Record<string, unknown> | undefined) {
