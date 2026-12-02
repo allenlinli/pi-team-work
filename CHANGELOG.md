@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
-- `handoff` accepts the worker’s `risk`; `declare` previews a replacement declaration and posts it only after confirmation. Both require ttt’s `risk-declaration` capability. `pickup` shows the latest declaration even without a handoff.
+- `handoff` accepts the worker’s `risk`; `declare` previews a replacement declaration and posts it only after confirmation. Both require ttt’s `risk-declaration` capability (ttt 3.23.0). `pickup` shows the latest declaration even without a handoff.
 
 ## 0.4.0
 
