@@ -31,7 +31,7 @@ export const DESCRIPTION = [
 	"action=start reads the ticket at its source with its latest handoff, then claims it with `ttt claim` (order and project put the claim in a work order); it returns a todo seed for you to add with your todo tool, passing its metadata unchanged to todo create, and a refused claim is reported, never retried.",
 	"action=handoff has ttt build and verify a handoff comment (head = origin/<branch>, reviewed head and test runs on that head or its ancestors, PR, order), shows it to the user, and posts it only when the user confirms; without a UI it returns the preview and posts nothing. Include the worker's functional risk declaration at the final head when the project uses risk. Pass only evidence you ran: verified commits, test runs, review verdicts, blockers, and one next step.",
 	"action=declare previews the worker's new risk declaration and posts only after confirmation. Re-declare at each new head, including review fixes; if review widened the feature, report the wider scope.",
-	"action=pickup is read-only: the latest handoff and whether its head and reviewed head are still origin/<branch> after a fetch; it claims nothing.",
+	"action=pickup is read-only: the latest worker risk declaration (including re-declarations), the latest handoff, and whether its head and reviewed head are still origin/<branch> after a fetch; it claims nothing.",
 	"action=close completes the ticket: one a local work order holds closes only from the copy that writes the order (`ttt order close --merged <mergedSha>`), else it refuses and names who writes it; a standalone ticket closes with `ttt done -m <message>`.",
 	"Never close tickets from a todo list or a status board, and never use gh/glab issue commands for these steps.",
 	"Project actions (no ticket): action=setup runs `ttt init` non-interactively in the checkout for the source the user chose (github, gitlab, linear, trello, or local); it shows the user the exact options (source, repo, user, labels, auth, and with ttt >= 3.21 whether project settings are shared: shareProject, default false) and runs only when they confirm, then records the project as configured. In a clone whose team shared .ttt/project.toon, setup takes no source or labels: it runs ttt's personal init (user and auth only) for the shared target, after the user confirms that target.",
@@ -93,7 +93,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 			name: TOOL_NAME,
 			label: "Team Work",
 			description: DESCRIPTION,
-			promptSnippet: "Set up ticket tracking for a project, edit its labels, and start, hand off, pick up, or close a tracker ticket through ttt",
+			promptSnippet: "Set up ticket tracking for a project, edit its labels, and start, hand off, re-declare risk, pick up, or close a tracker ticket through ttt",
 			parameters: Params,
 			async execute(_toolCallId, raw, signal, _onUpdate, ctx) {
 				const params = raw as TeamWorkParams;

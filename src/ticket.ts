@@ -46,6 +46,8 @@ export interface TicketInfo {
 export interface TicketDoc {
 	ticket: TicketInfo;
 	commentCount: number;
+	/** Latest trusted declaration, whether from a handoff or a later re-declaration. */
+	risk?: string;
 	/** Newest first. */
 	handoffs: Handoff[];
 }
@@ -104,6 +106,7 @@ export function parseTicketDoc(raw: string): TicketDoc | undefined {
 			description: text(t.description),
 			...(typeof t.localStatus === "string" && t.localStatus ? { localStatus: t.localStatus } : {}),
 		},
+		...(typeof doc.risk === "string" ? { risk: doc.risk } : {}),
 		commentCount: Array.isArray(doc.comments) ? doc.comments.length : 0,
 		handoffs: Array.isArray(doc.handoffs) ? doc.handoffs.map(toHandoff).filter((h): h is Handoff => h !== undefined) : [],
 	};

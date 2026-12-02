@@ -244,6 +244,14 @@ test("pickup says when the branch was rewritten or deleted after the handoff", a
 	assert.match(gone.text, /origin has no branch feat\/skald-42 any more/);
 });
 
+test("pickup prints the latest declaration even when it came without a handoff", async () => {
+	const fake = fakeTtt([RISK_CAPS, { match: ["show"], stdout: `${showToon()}\nrisk: ${JSON.stringify(RISK)}` }]);
+	const { text, details } = await loadPi(fake.env).call({ action: "pickup", ticket: "42" });
+	assert.ok(text.includes(`risk: ${RISK}`));
+	assert.equal(details.risk, RISK);
+	assert.deepEqual(fake.work(), [["show", "42", "--remote", "--toon"]]);
+});
+
 test("pickup of a ticket without a handoff says so", async () => {
 	const { text, details } = await loadPi(pickupFake(undefined).env).call({ action: "pickup", ticket: "42" });
 	assert.match(text, /SKALD-42 has no handoff to pick up/);

@@ -17,16 +17,18 @@ export async function pickup(ttt: Ttt, params: PickupParams): Promise<ActionResu
 	const doc = await readTicket(ttt, params.ticket);
 	const id = doc.ticket.id;
 	const latest = doc.handoffs[0];
+	const summary = [describeTicket(doc.ticket), ...(doc.risk ? [`risk: ${doc.risk}`] : [])].join("\n");
+	const risk = doc.risk ? { risk: doc.risk } : {};
 	if (!latest) {
 		return {
-			text: `${describeTicket(doc.ticket)}\n\n${id} has no handoff to pick up: start from the ticket itself.`,
-			details: { action: "pickup", ticket: id, handoff: null },
+			text: `${summary}\n\n${id} has no handoff to pick up: start from the ticket itself.`,
+			details: { action: "pickup", ticket: id, ...risk, handoff: null },
 		};
 	}
 	const branch: BranchState = await fetchBranch(ttt, latest.branch);
 	let head: CommitStanding | undefined;
 	let reviewed: CommitStanding | undefined;
-	const lines = [describeTicket(doc.ticket), "", `Latest handoff (${doc.handoffs.length} on the ticket):`, describeHandoff(latest), ""];
+	const lines = [summary, "", `Latest handoff (${doc.handoffs.length} on the ticket):`, describeHandoff(latest), ""];
 	if (branch.kind === "gone") {
 		lines.push(`origin has no branch ${latest.branch} any more (merged and deleted, or renamed): check the PR or the ticket before going on.`);
 	} else {
@@ -44,6 +46,7 @@ export async function pickup(ttt: Ttt, params: PickupParams): Promise<ActionResu
 		details: {
 			action: "pickup",
 			ticket: id,
+			...risk,
 			handoff: latest,
 			branch: branch.kind === "gone" ? { name: latest.branch, gone: true } : { name: latest.branch, tip: branch.tip },
 			...(head ? { head } : {}),
