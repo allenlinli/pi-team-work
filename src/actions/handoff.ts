@@ -23,6 +23,7 @@ export interface HandoffParams {
 	next: string;
 	reviewedHead?: string;
 	review?: string;
+	risk?: string;
 	tests?: HandoffTestRun[];
 	blockers?: string[];
 	pr?: number;
@@ -53,6 +54,7 @@ export function handoffArgs(p: HandoffParams): string[] {
 		p.next,
 		...(p.reviewedHead !== undefined ? ["--reviewed-head", p.reviewedHead] : []),
 		...(p.review !== undefined ? ["--review", p.review] : []),
+		...(p.risk !== undefined ? ["--risk", p.risk] : []),
 		...(p.tests ?? []).flatMap((t) => ["--tests", `${t.command} @ ${t.sha} = ${t.result}`]),
 		...(p.blockers ?? []).flatMap((b) => ["--blocker", b]),
 		...(p.pr !== undefined ? ["--pr", String(p.pr)] : []),

@@ -32,6 +32,7 @@ export const Params = Type.Object({
 	project: Type.Optional(Type.String({ description: "start: the project for order `auto`." })),
 	branch: Type.Optional(Type.String({ description: "handoff: the work branch, pushed to origin." })),
 	head: Type.Optional(Type.String({ description: "handoff: the sha origin/<branch> holds." })),
+	risk: Type.Optional(Type.String({ description: "Worker's risk at the final head: <light|medium|heavy> @ <sha40> | scope: <who and what changes, up to 160 characters> | signals: <1–6 items, up to 80 characters each, separated by ; >." })),
 	next: Type.Optional(Type.String({ description: "handoff: the one next step, on one line." })),
 	reviewedHead: Type.Optional(Type.String({ description: "handoff: the head the review saw; goes with review." })),
 	review: Type.Optional(Type.String({ description: 'handoff: the review verdict, e.g. "P0/P1=0"; goes with reviewedHead.' })),
@@ -82,6 +83,7 @@ export interface TeamWorkParams {
 	project?: string;
 	branch?: string;
 	head?: string;
+	risk?: string;
 	next?: string;
 	reviewedHead?: string;
 	review?: string;

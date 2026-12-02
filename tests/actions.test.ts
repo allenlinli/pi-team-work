@@ -170,6 +170,21 @@ test("a post ttt refuses after the yes is reported as refused", async () => {
 	await assert.rejects(loadPi(fake.env).call(HANDOFF, { answer: true }), /refused: the comment is not the one previewed/);
 });
 
+const RISK = `heavy @ ${"a".repeat(40)} | scope: all writers | signals: shared contract`;
+const RISK_CAPS = { match: ["capabilities"], stdout: capsToon({ features: ["show-toon", "handoff", "risk-declaration"] }) };
+
+test("handoff with risk passes the worker's exact declaration to both ttt calls", async () => {
+	const fake = fakeTtt([RISK_CAPS, { match: ["handoff", "--dry-run"], stdout: encode(PREVIEW) }, { match: ["handoff", "--digest"], stdout: "posted" }]);
+	await loadPi(fake.env).call({ ...HANDOFF, head: "a".repeat(40), risk: RISK }, { answer: true });
+	for (const args of fake.work()) assert.deepEqual(args.slice(args.indexOf("--risk"), args.indexOf("--risk") + 2), ["--risk", RISK]);
+});
+
+test("requesting risk on an older ttt refuses before previewing a comment", async () => {
+	const fake = handoffFake();
+	await assert.rejects(loadPi(fake.env).call({ ...HANDOFF, risk: RISK }), /risk-declaration/);
+	assert.deepEqual(fake.work(), []);
+});
+
 // ---- pickup
 
 function pickupFake(handoff: Record<string, unknown> | undefined) {
