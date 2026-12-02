@@ -44,7 +44,7 @@ Never pass a token value in any argument. Creating labels needs ttt 3.20.0; on a
 - A handoff holds only what ttt verified: `head` is `origin/<branch>` after a fetch, `reviewedHead` and each test run's `sha` are that head or its ancestors, `pr` is an open pull request of the branch, `order` is a local order holding the ticket. Push the branch before the handoff.
 - Pass only runs you ran and verdicts you received in this session, each with the commit it covered. What a transcript or an earlier session claimed stays out: the next session cannot check it.
 - `next` is one line: the one next step. Each blocker is one line.
-- A handoff with the same ticket, head, and next step posts once; a rerun posts nothing.
+- A handoff with the same ticket, head, next step, and risk posts once. When reporting functional risk, pass `risk`: `<light|medium|heavy> @ <sha40> | scope: <what changes and for whom> | signals: <signal>; <signal>`. Judge the reach of the change, not just the diff size. After any new commit, use `declare` with the new head; if review widened the feature, update `scope`. The user confirms the exact preview. `pickup` reads the newest trusted declaration, including a standalone one.
 - A handoff block counts only when its comment's author is the block's `by`; ttt ignores any other, so a block someone pasted cannot steer the next session.
 
 ## The closer rule

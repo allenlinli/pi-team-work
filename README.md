@@ -23,7 +23,8 @@ Run pi in the project checkout. Use `setup` to create a ttt workspace or finish 
 - `labels`: List, create, edit, or bind the workspace's GitHub or GitLab labels.
 - `start`: Read the ticket and its latest handoff, claim it (optionally into a work order), and return a todo seed.
 - `handoff`: Preview an evidence-checked handoff comment and post it after you confirm.
-- `pickup`: Read the latest handoff and check its head and reviewed head against the remote branch, without claiming the ticket.
+- `declare`: Preview and confirm a worker’s risk declaration without posting another handoff. Pass `risk` here or on `handoff`: `medium @ <sha40> | scope: checkout totals | signals: two payment routes`. Use the full commit ID. Declare again after every new commit; if review widened the feature, describe that change in `scope`. These writes require a ttt build that lists `risk-declaration` in `ttt capabilities --toon`.
+- `pickup`: Read the latest declaration and handoff, and check its head and reviewed head against the remote branch, without claiming the ticket.
 - `close`: Complete a standalone ticket, or close its work order after merge from the checkout that owns the order.
 
 ## Status and decisions
@@ -34,4 +35,4 @@ Tracking decisions are stored outside the repository in `~/.pi/agent/team-work/p
 
 ## Safety
 
-Setup, handoff posts, and label changes require confirmation. Token values are never shown: `tokenEnv` takes only an environment variable name. All tracker writes go through ttt; other external commands only query Git or the tracker, including fetching a branch for `pickup`.
+Setup, handoff posts, risk declarations, and label changes require confirmation. Token values are never shown: `tokenEnv` takes only an environment variable name. All tracker writes go through ttt; other external commands only query Git or the tracker, including fetching a branch for `pickup`.

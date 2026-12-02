@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `handoff` accepts the worker’s `risk`; `declare` previews a replacement declaration and posts it only after confirmation. Both require ttt’s `risk-declaration` capability. `pickup` shows the latest declaration even without a handoff.
+
 ## 0.4.0
 
 - The status line reads ttt 3.21's layout, where personal `config.toon` and `local.toon` live in the user config folder and the repo's `.ttt/` keeps `project.toon` (when shared), `cache.toon`, and `cycle.toon`. It asks `ttt config paths --json` where the files are, only when `ttt --version` reports 3.21 or later, and at most once per folder. It asks again only when the workspace, the ttt binary, `TOON_DIR`, `TTT_CONFIG_HOME`, or the layout in `.ttt` or your personal folder changes, or after a setup ran; never every turn. A shared `project.toon` gives the source, target, and team; your `local.toon` gives the user. An older ttt or a legacy `.ttt/` layout is read as before.
