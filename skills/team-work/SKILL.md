@@ -70,7 +70,7 @@ The tool needs no subagent host and no `PI_SUBAGENT_*` variable. The sb board sh
 
 ## Tracker writes
 
-If you will work the ticket yourself, use `team_work start` for the handoff and todo seed. If you dispatch one worker per ticket, use `ttt claim` before dispatch and pass the claimed ticket to the worker; the worker does not run `start` or claim again.
+Whoever owns the ticket's todo runs `team_work start`. A coordinator that dispatches one worker per ticket starts each ticket itself, adds the todo from the seed, and puts the handoff in the worker's brief; the worker neither runs `start` nor claims again.
 
 Every claim, comment, and close goes through ttt, which checks the source first and reads its own writes back; `gh issue`, `glab issue`, and tracker APIs skip those checks.
 A handoff posts only after the user saw and confirmed it.
