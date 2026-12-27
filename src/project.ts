@@ -39,7 +39,7 @@ function git(cwd: string, args: string[], signal?: AbortSignal): Promise<string 
 export function parseRemote(url: string): Remote | undefined {
 	const trimmed = url.trim();
 	const scp = trimmed.match(/^(?:[^@/\s]+@)?([^:/\s]+):(?!\/)(.+)$/);
-	const full = trimmed.match(/^[a-z+]+:\/\/(?:[^@/\s]+@)?([^/:\s]+)(?::\d+)?\/(.+)$/i);
+	const full = trimmed.match(/^[a-z+]+:\/\/(?:[^/\s]*@)?([^/:@\s]+)(?::\d+)?\/([^@]+)$/i);
 	const match = full ?? scp;
 	if (!match?.[1] || !match[2]) return undefined;
 	const path = match[2].replace(/\.git$/, "").replace(/\/+$/, "");

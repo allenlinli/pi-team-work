@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { checkCapabilities, compareVersions, createTtt, spawnRunner } from "../src/ttt.ts";
+import { checkCapabilities, compareVersions, createTtt, spawnRunner, outputOf } from "../src/ttt.ts";
+import { parseRemote } from "../src/project.ts";
 import { capsToon, fakeTtt, type Rule } from "./helpers.ts";
 
 function check(rules: Rule[], env: NodeJS.ProcessEnv = {}) {
@@ -56,4 +57,15 @@ test("3.18.0 in a github workspace passes and reports the workspace", async () =
 	assert.equal(caps.ttt, "3.18.0");
 	assert.equal(caps.workspace?.source, "github");
 	assert.equal(caps.workspace?.capabilities.claims, true);
+});
+
+test("neither a failed git command nor a parsed remote shows the credential of a remote's URL (R2-F001)", () => {
+	const stderr = "fatal: could not read Password for 'https://FAKE-TOKEN@gitlab.com': terminal prompts disabled\nssh://git:p@FAKE-TOKEN@host/x";
+	assert.equal(outputOf({ code: 128, stdout: "", stderr }), "fatal: could not read Password for 'https://gitlab.com': terminal prompts disabled\nssh://host/x");
+	const mail = "assign bob@example.com, see https://example.com/@bob";
+	assert.equal(outputOf({ code: 1, stdout: "", stderr: mail }), mail);
+	for (const url of ["https://wei:p@FAKE-TOKEN@github.com/acme/app.git", "https://FAKE-TOKEN@github.com/acme/app", "ssh://git:FAKE-TOKEN@github.com:22/acme/app.git"]) {
+		assert.deepEqual(parseRemote(url), { host: "github.com", path: "acme/app" }, url);
+	}
+	assert.equal(parseRemote("https://wei:12/FAKE-TOKEN@github.com/acme/app.git"), undefined);
 });

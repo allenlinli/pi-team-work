@@ -82,7 +82,10 @@ export interface Capabilities {
 
 /** The output of a failed run, for a refusal: stderr first, stdout when stderr is empty. */
 export function outputOf(result: RunResult): string {
-	const text = (result.stderr.trim() || result.stdout.trim()).replace(/^Error:\s*/, "");
+	const text = (result.stderr.trim() || result.stdout.trim())
+		.replace(/^Error:\s*/, "")
+		// git repeats a remote's URL, and its user may be a token.
+		.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, "$1");
 	return text || `exit ${result.code}`;
 }
 

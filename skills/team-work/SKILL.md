@@ -22,6 +22,7 @@ Check the ID and title in each reply; a mistyped number shows there.
 When a reply says a write may have gone through, check as it says before repeating it.
 “Nothing was posted” with a reason means the target may lie outside the user's own project (a Linear team the workspace does not configure, an unsynced Trello card, or no personal setup) and needs the user's confirmation in a session with a UI.
 A ticket in another GitHub or GitLab repository is refused: use a checkout of that repository.
+On GitLab, a line that starts with a quick action (`/close`, `/assign @x`) is refused: indent it, or put it in backticks or a code fence.
 Text with a secret, a role nickname, or a handoff or declaration block is refused before anything is sent. The refusal names the rule: remove a real secret, and write an example as `<token>`.
 
 ## Find work

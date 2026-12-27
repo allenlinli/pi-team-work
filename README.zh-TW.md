@@ -7,7 +7,7 @@ pi-team-work 為 [pi](https://pi.dev) 提供 `team_work` 工具，透過 [ttt（
 ## 安裝
 
 ```bash
-npm install -g team-toon-tack@^4.3.0
+npm install -g team-toon-tack@^4.4.0
 pi install npm:pi-team-work
 ```
 
@@ -58,7 +58,7 @@ ttt 回傳 `reclaimed: true`，表示這張任務原本就在你名下，狀態�
 會張貼文字的操作都先檢查內容。有下列情況就拒絕，不會預覽或張貼：
 
 - 用「老闆」或「the boss」稱呼真人，例如「等老闆確認」。遊戲裡的 boss 不受影響。
-- 含有機密：私鑰、常見格式的權杖、帶密碼的網址、`Authorization` 標頭、`NAME_TOKEN=value`，或名稱像權杖、金鑰、密碼的環境變數值。拒絕訊息只寫出符合哪條規則，不會重複機密內容。`<token>` 這類佔位文字可以通過。
+- 含有機密：私鑰、常見格式的權杖、帶密碼的網址、`Authorization` 標頭、`NAME_TOKEN=value`、`password: value`（不分大小寫），或名稱像權杖、金鑰、密碼的環境變數值。拒絕訊息只寫出符合哪條規則，不會重複機密內容。`<token>` 這類佔位文字、`op://` 參照，以及密碼與帳號相同的網址可以通過。
 - 含有交接或風險申報區塊，因為之後的工作階段會信任這些內容。請改用會先請你確認的 `handoff` 或 `declare`。
 
 ## 日常操作
@@ -75,11 +75,13 @@ ttt 回傳 `reclaimed: true`，表示這張任務原本就在你名下，狀態�
 在工作區設定的專案裡，這些操作不會跳出確認視窗，沒有介面時也能執行。
 下列三種情況仍會先問你，沒有介面時就不會張貼：
 
-- Linear 任務所屬的團隊不在工作區的 `config.teams` 裡。已設定團隊的任務都算自己的，包括同事的任務。ttt 4.4.0 以前無法判斷團隊，所以在 Linear 上留言、修改和結案都會先問。
+- Linear 任務所屬的團隊不在工作區的 `config.teams` 裡。已設定團隊的任務都算自己的，包括同事的任務。ttt 4.4.0 以前無法判斷團隊，所以在 Linear 上留言、修改和結案都會先問。`create` 的 `parent` 也依同樣規則先問。
 - 工作區沒有同步過的 Trello 卡片，因為它可能屬於別的看板。
 - 在你還沒完成個人設定的專案副本裡寫入。
 
 GitHub 和 GitLab 的工作區只能寫入一個儲存庫，其他儲存庫的任務會遭拒。
+在 Linear 上可以直接用 issue 網址指定任務；別的 Linear 工作區的網址會遭拒。
+在 GitLab 上，行首若是 `/close` 這類快速操作，GitLab 會直接執行，所以含有這種行的文字會遭拒。請把該行縮排，或放進反引號或程式碼區塊。
 `comment`、`edit` 和 `close` 的回覆會寫出任務的 ID 和標題。寫入若中途停止，回覆會提醒可能已經生效，並說明怎麼確認。
 
 - `create`：`assignee` 填 ttt 設定裡的使用者代號，或填 `none` 表示不指派。傳入 `todo` 時，回覆會附上把待辦連到任務的指令。
@@ -87,7 +89,7 @@ GitHub 和 GitLab 的工作區只能寫入一個儲存庫，其他儲存庫的�
 - `list`：沒有 `query` 時列出你所有未結束狀態的任務，包括 In Review 和 Backlog；`assignee: "any"` 列出所有人的，`status` 可查已結束的。狀態名稱以追蹤來源為準，例如 Linear 的 Done、GitHub 的 Closed。`label` 可用逗號分隔多個標籤，任務必須全部都有。來源沒有的名稱會回報錯誤，並列出可用的名稱。有 `query` 時會搜尋所有人、所有狀態的任務。文字搜尋支援 Linear、GitHub 和 GitLab。預設列出 20 張。
 - `close` 搭配 `tickets`：每張任務各有自己的說明，也可以附上自己的提交和該提交所在的工作目錄，沒有人認領過的任務也能結案。一張失敗不影響其他張，回覆會先列出需要處理的任務。已取消的任務會遭拒；如果工作其實已經完成，請先重新開啟。只有一張任務、但有自己的提交時，也請用 `tickets`。未結束的工單裡的任務會遭拒，請單獨用 `mergedSha` 結案。
 
-`list`、搭配 `tickets` 的 `close` 和標籤修改需要 ttt 4.4.0 以上版本（`ttt capabilities --toon` 會列出 `source-search`、`done-list` 和 `strict-labels`）；`create`、`comment` 和其他修改需要 3.22.0。版本太舊時，工具會拒絕並寫出需要的版本。
+`list`、搭配 `tickets` 的 `close` 和標籤修改需要 ttt 4.4.0 以上版本（`ttt capabilities --toon` 會列出 `source-search`、`done-list` 和 `strict-labels`）；`create`、`comment` 和其他修改需要 3.22.0。在 GitLab 上，凡是張貼 `body` 的操作都需要 4.4.0（`quick-action-guard`）。版本太舊時，工具會拒絕並寫出需要的版本。
 
 ## 找下一張任務
 

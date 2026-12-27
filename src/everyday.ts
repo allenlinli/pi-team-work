@@ -14,6 +14,7 @@ import type { ActionResult } from "./actions/types.ts";
 import { askUnlessOwn, type Gate, refuseElsewhere, whyOutside } from "./own-project.ts";
 import type { TeamWorkParams } from "./params.ts";
 import { readText, sessionPath } from "./posting.ts";
+import { ticketOf } from "./ticket-ref.ts";
 import { compareVersions, TeamWorkRefusal, type Ttt } from "./ttt.ts";
 
 type Field = keyof TeamWorkParams;
@@ -30,7 +31,7 @@ const FIELDS = {
 type Everyday = keyof typeof FIELDS;
 
 /** The first ttt that lists each ability. */
-const SINCE = { "comment-file": "3.18.0", json: "3.22.0", "source-search": "4.4.0", "done-list": "4.4.0", "strict-labels": "4.4.0" } as const;
+const SINCE = { "comment-file": "3.18.0", json: "3.22.0", "source-search": "4.4.0", "done-list": "4.4.0", "strict-labels": "4.4.0", "quick-action-guard": "4.4.0" } as const;
 
 /** Whether the caller meant something by it: some models fill every optional field with an empty value or false. */
 const given = (value: unknown) => value !== undefined && value !== null && value !== "" && value !== false && !(Array.isArray(value) && value.length === 0);
@@ -105,9 +106,11 @@ export function prepare(raw: TeamWorkParams, cwd: string, env: NodeJS.ProcessEnv
 
 /** Refuses when this ttt lacks an ability the call needs, naming the version that has it. */
 export function checkAbilities({ params }: Prepared, caps: Gate["caps"]): void {
+	// Without a dialog, a line such as /close must not run as a GitLab command: that ttt refuses it.
+	const guard = caps.workspace?.source === "gitlab" && params.body !== undefined ? ["quick-action-guard" as const] : [];
 	const needs: Record<Everyday, (keyof typeof SINCE)[]> = {
-		create: ["json"], comment: ["json", "comment-file"], show: [], list: ["json", "source-search"], close: ["json", "done-list"],
-		edit: ["json", ...(params.label !== undefined ? ["strict-labels" as const] : [])],
+		create: ["json", ...guard], comment: ["json", "comment-file", ...guard], show: [], list: ["json", "source-search"], close: ["json", "done-list"],
+		edit: ["json", ...guard, ...(params.label !== undefined ? ["strict-labels" as const] : [])],
 	};
 	const missing = needs[params.action as Everyday].filter((feature) => !caps.features.includes(feature));
 	if (!missing.length) return;
@@ -116,11 +119,13 @@ export function checkAbilities({ params }: Prepared, caps: Gate["caps"]): void {
 }
 
 export async function runEveryday(ttt: Ttt, { params, items }: Prepared, gate: Gate): Promise<ActionResult> {
-	const ticket = params.ticket?.trim() ?? "";
 	refuseElsewhere(gate.caps, [params.ticket, params.parent, ...items.map((item) => item.id)]);
+	const ticket = await ticketOf(ttt, gate.caps, params.ticket ?? "");
 	switch (params.action) {
-		case "create":
-			return create(ttt, { ...params, title: params.title! }, gate);
+		case "create": {
+			const parent = params.parent === undefined ? {} : { parent: await ticketOf(ttt, gate.caps, params.parent) };
+			return create(ttt, { ...params, ...parent, title: params.title! }, gate);
+		}
 		case "comment":
 			return comment(ttt, ticket, params.body!, gate);
 		case "edit":
@@ -136,8 +141,9 @@ export async function runEveryday(ttt: Ttt, { params, items }: Prepared, gate: G
 			const unread: Record<string, unknown>[] = [];
 			for (const item of items) {
 				try {
-					outside.push(await whyOutside(ttt, gate.caps, item.id));
-					readable.push(item);
+					const id = await ticketOf(ttt, gate.caps, item.id);
+					outside.push(await whyOutside(ttt, gate.caps, id));
+					readable.push({ ...item, id });
 				} catch (error) {
 					if (!(error instanceof TeamWorkRefusal)) throw error;
 					unread.push({ id: item.id, outcome: "failed", reason: error.message });

@@ -127,3 +127,33 @@ test("the nickname is refused where it means our boss, not a game's boss or a ro
 		"Players wait for the boss fight", "hit by the boss", "the boss readies an attack", "老闆血量低於 0 時結束", "打倒老闆後掉寶", "模具廠老闆的報價頁",
 	]) assert.equal(await refusal(text), undefined, text);
 });
+
+test("a secret under a lower-case or header name is refused (R2-F003)", async () => {
+	for (const secret of [
+		"password: Hunter2-Hunter2", "密碼:Hunter2-Hunter2", "密碼：Hunter2-Hunter2", `api_key = ${hex(32)}`, `"client_secret": "${hex(32)}"`,
+		`aws_secret_access_key = ${r(40)}`, `X-Api-Key: ${hex(32)}`, "db_password=hunter2hunter2", `apiKey: '${hex(32)}'`, `TOKEN=${hex(40)}`,
+	]) {
+		const message = await refusal(`Setup:\n${secret}\nthen run it`);
+		assert.match(message ?? "", /looks like a secret \(rule: /, secret);
+		assert.ok(!message!.includes("unter2") && !message!.includes(hex(32)), message);
+	}
+	for (const text of [
+		"password: at least 12 characters", "token: string", "The password: field is required", "secret: see 1password-vault", "token: abc123",
+		"password: process.env.DB_PASSWORD2", "token=${CI_TOKEN_2}", "token: <your-token-1>", "secret: /run/secrets/db1", "token: https://docs.example/v2", "access_key: AWS_ACCESS_KEY_2",
+		"max_tokens: 4096tokens", "token: 2026-12-28T10:00", "tokenizer: cl100k_base",
+	]) assert.equal(await refusal(text), undefined, text);
+});
+
+test("a secret reference and a URL whose password is its user name pass (R2-F006)", async () => {
+	for (const text of [
+		"postgres://postgres:postgres@localhost:5432/db", "S3_ACCESS_KEY=op://vault/item1/key", 'DB_PASSWORD="op://dev/db1/password"', "password: op://dev/db1/password",
+	]) assert.equal(await refusal(text), undefined, text);
+	for (const secret of ["postgres://postgres:postgres1@localhost/db", "postgres://post:postgres@localhost/db", "redis://:pw12@localhost"]) {
+		assert.match(await refusal(secret) ?? "", /URL with a password/, secret);
+	}
+});
+
+test("the boss of a character's or a customer's line passes; ours does not (R2-F006)", async () => {
+	for (const text of ["NPC 老闆說：歡迎光臨", "NPC老闆問玩家要什麼", "客戶的老闆要求匯出報表"]) assert.equal(await refusal(text), undefined, text);
+	for (const text of ["老闆說先上線", "OK 老闆已核准", "目的：老闆要求匯出"]) assert.match(await refusal(text) ?? "", /display name/, text);
+});

@@ -1,7 +1,7 @@
 /** create: one new ticket, and what keeps it linked to a todo. It claims nothing. */
 
 import { text as nonempty } from "../around.ts";
-import { askUnlessOwn, type Gate } from "../own-project.ts";
+import { askUnlessOwn, type Gate, whyOutside } from "../own-project.ts";
 import { dataOf, isRecord, TeamWorkRefusal, type Ttt, writing } from "../ttt.ts";
 import { todoSeed } from "./start.ts";
 import type { ActionResult } from "./types.ts";
@@ -25,7 +25,9 @@ async function currentUser(ttt: Ttt): Promise<string | undefined> {
 }
 
 export async function create(ttt: Ttt, p: CreateParams, gate: Gate): Promise<ActionResult> {
-	const stop = await askUnlessOwn(gate, "create", [], [], [p.title, p.body].filter(Boolean).join("\n\n"));
+	// A child also changes its parent, so another team's parent asks as the ticket itself would.
+	const outside = p.parent === undefined ? [] : [await whyOutside(ttt, gate.caps, p.parent)];
+	const stop = await askUnlessOwn(gate, "create", [], outside, [p.title, p.body].filter(Boolean).join("\n\n"));
 	if (stop) return stop;
 	const named = p.assignee?.trim();
 	const assignee = named === "none" ? undefined : (named || (await currentUser(ttt)));

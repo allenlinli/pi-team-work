@@ -58,6 +58,7 @@ export interface TicketFields {
 	/** Whether config.teams lists its Linear team. */
 	teamConfigured?: boolean;
 	description?: string;
+	url?: string;
 }
 
 /** A `ttt show <id> --remote --toon` document as ttt prints it. */
@@ -71,7 +72,7 @@ export function showToon(ticket: TicketFields = {}, handoffs: Record<string, unk
 			...(ticket.priority !== undefined ? { priority: ticket.priority } : {}),
 			labels: [],
 			assignees: ticket.assignees ?? [],
-			url: "https://github.com/wayne930242/skald/issues/42",
+			url: ticket.url ?? "https://github.com/wayne930242/skald/issues/42",
 			...(ticket.localStatus ? { localStatus: ticket.localStatus } : {}),
 			...(ticket.teamConfigured !== undefined ? { teamConfigured: ticket.teamConfigured } : {}),
 			description: ticket.description ?? "The roller drops modifiers.",

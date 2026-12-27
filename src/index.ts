@@ -35,6 +35,7 @@ import { createPathsCache } from "./paths.ts";
 import { createSb, sbCli } from "./sb.ts";
 import { currentUserNames, readWorkspace } from "./status.ts";
 import { checkTrackerComment } from "./tracker-comment.ts";
+import { refuseFlags, ticketOf } from "./ticket-ref.ts";
 import { registerSeam, startForSession } from "./seam.ts";
 import { registerPrompt } from "./prompt.ts";
 import { type Capabilities, checkCapabilities, createTtt, REQUIRED_TTT, type Runner, spawnRunner, TeamWorkRefusal, type Ttt, UPGRADE } from "./ttt.ts";
@@ -90,7 +91,6 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 
 	async function ticketAction(params: TeamWorkParams, ttt: Ttt, pi: ExtensionAPI, sessionId: string, ui: Confirmer, work: WorkContext, names: () => Promise<string[]>, personalMissing: () => Promise<boolean>, signal?: AbortSignal): Promise<ActionResult> {
 		required(params, ["ticket"]);
-		const ticket = params.ticket ?? "";
 		const { cwd } = ttt;
 		const caps = await capsOf(ttt);
 		const { features } = caps;
@@ -99,6 +99,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 			checked.delete(cwd);
 			throw new TeamWorkRefusal("This ttt lacks risk-declaration. Install a ttt build with that feature before submitting a worker's risk; nothing posted.");
 		}
+		const ticket = await ticketOf(ttt, caps, params.ticket ?? "");
 		switch (params.action) {
 			case "start":
 				return startForSession(ttt, { ...params, ticket }, caps, { events: pi.events, sessionId }, work);
@@ -238,6 +239,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 						const currentName = async () => ((ws) => (ws ? readWorkspace(ws.dir, ws.files)?.currentUserDisplayName : undefined))(await filesOf());
 						const names = async () => ((ws) => (ws ? currentUserNames(ws.files) : []))(await filesOf());
 						const personalMissing = async () => ((ws) => (ws ? readWorkspace(ws.dir, ws.files)?.personalMissing === true : false))(await filesOf());
+						refuseFlags([params.ticket, params.parent, ...(params.tickets ?? []).map((t) => t.ticket)]);
 						const everyday = isEveryday(params) ? prepare(params, ctx.cwd, env) : undefined;
 						await checkTrackerComment(params, env, currentName, everyday?.texts);
 						if (params.action === "comments" && (params.body !== undefined || params.bodyFile !== undefined)) throw new TeamWorkRefusal("comments only reads; action=comment posts.");

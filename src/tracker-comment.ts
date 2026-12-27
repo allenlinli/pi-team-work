@@ -29,6 +29,8 @@ function refuseBlocks(texts: readonly (string | undefined)[]): void {
 
 const DECIDES = "(?:approve[sd]?|confirm(?:s|ed)?|decide[sd]?|agree[sd]?|reject(?:s|ed)?|request(?:s|ed)?|ask(?:s|ed)?|sa(?:y|ys|id)|told|want(?:s|ed)?|prefer(?:s|red)?|repl(?:y|ies|ied)|answer(?:s|ed)?|reads?|review(?:s|ed)?|accept(?:s|ed)?|sign(?:s|ed)? off)";
 const DECIDES_ZH = "(?:說|問|決定|裁示|指示|交代|拍板|點頭|核准|核可|批准|同意|確認|回覆|答應|要求|希望|想要|覺得|認為|表示|看過|看完|驗收|放行|授權)";
+/** Not a character's boss ("NPC 老闆") nor somebody's ("客戶的老闆"). */
+const BOSS_ZH = "(?<!NPC\\s?|的)老闆";
 /**
  * The nickname as a person who decides, is asked or is addressed, or alone.
  * A game's boss ("the boss drops below 0 HP") or a customer's role is none.
@@ -38,7 +40,7 @@ const NICKNAME = [
 	/\b(?:ask(?:s|ed|ing)?|tell(?:s|ing)?|told|wait(?:s|ed|ing)?\s+(?:for|on)|await(?:s|ing)?|check(?:ed)?\s+with|up\s+to|according\s+to|per|report(?:s|ed)?\s+to|(?:approv|confirm|decid|decision|request|review|accept|reject|signed\s+off|answer|reply|word|ok)[a-z]{0,8}\s+(?:by|from|with|of))\s+the\s+boss\b(?!\s+(?:fight|battle|room|door|level|to\s+(?:spawn|appear|die|move|attack)))/i,
 	/\b(?:hi|hey|dear)\s+boss\b/i,
 	/(?:^|;)\s*the\s+boss\s*(?:;|$)/i,
-	new RegExp(`老闆的?(?:已經|已|剛剛|剛才|剛|也|還沒|沒有|沒|尚未|有|都|直接|親自|昨天|今天|後來){0,3}\\s?${DECIDES_ZH}`),
+	new RegExp(`${BOSS_ZH}的?(?:已經|已|剛剛|剛才|剛|也|還沒|沒有|沒|尚未|有|都|直接|親自|昨天|今天|後來){0,3}\\s?${DECIDES_ZH}`),
 	/老闆的(?:意思|意見|話)/,
 	/(?:等|請示|請教|請|詢問|問|回報|(?<![招接對看期])待)(?:過|了|一下)?老闆(?!出現|重生|刷新|死|攻擊|移動|血|技能)/,
 	/(?:^|[\n。！？!?])\s?老闆(?:[，,]|[：:]\s?[「『“"])|@老闆/,

@@ -7,7 +7,7 @@ pi-team-work gives [pi](https://pi.dev) a `team_work` tool for working with GitH
 ## Install
 
 ```bash
-npm install -g team-toon-tack@^4.3.0
+npm install -g team-toon-tack@^4.4.0
 pi install npm:pi-team-work
 ```
 
@@ -58,7 +58,7 @@ Name people in ticket comments by their tracker display name (login on GitHub an
 Every action that posts text checks it first and refuses, before a preview or a post, text that:
 
 - names a person as “the boss” or 「老闆」, as in “the boss approved”; a game's boss is fine.
-- holds a credential: a private key, a common token format, a URL with a password, an `Authorization` header, `NAME_TOKEN=value`, or the value of an environment variable named like a token, key or password. The refusal names the rule and never repeats the value. Placeholders such as `<token>` pass.
+- holds a credential: a private key, a common token format, a URL with a password, an `Authorization` header, `NAME_TOKEN=value`, `password: value` in any case, or the value of an environment variable named like a token, key or password. The refusal names the rule and never repeats the value. Placeholders such as `<token>`, `op://` references, and a URL whose password is its user name pass.
 - holds a handoff or declaration block, which later sessions would trust. Use `handoff` or `declare`, which ask you first.
 
 ## Everyday steps
@@ -75,11 +75,13 @@ Every action that posts text checks it first and refuses, before a preview or a 
 These steps run without a dialog, and without a UI, in the project the workspace is configured for.
 Three cases still ask first, and post nothing without a UI:
 
-- a Linear ticket of a team that is not in the workspace's `config.teams`. A ticket in a configured team counts as yours, a colleague's included. Before ttt 4.4.0 the team is unknown, so every Linear comment, edit and close asks.
+- a Linear ticket of a team that is not in the workspace's `config.teams`. A ticket in a configured team counts as yours, a colleague's included. Before ttt 4.4.0 the team is unknown, so every Linear comment, edit and close asks. `create` asks the same about its `parent`.
 - a Trello card this workspace never synced, which may be on another board.
 - any write from a clone where you have not finished your personal setup.
 
 On GitHub and GitLab the workspace writes to one repository, so a ticket of another is refused.
+On Linear, an issue URL works as the ticket; one from another Linear workspace is refused.
+On GitLab, text with a line that starts with a quick action such as `/close` is refused, since GitLab would run it: indent the line, or put it in backticks or a code fence.
 The replies of `comment`, `edit` and `close` name the ticket's ID and title. If a write is cut short, the reply says it may have gone through and how to check.
 
 - `create`: `assignee` is a user key from ttt's config, or `none`. With `todo`, the reply gives the call that links your todo to the ticket.
@@ -87,7 +89,7 @@ The replies of `comment`, `edit` and `close` name the ticket's ID and title. If 
 - `list`: without `query` it lists your tickets in every open status, In Review and Backlog included; `assignee: "any"` lists everyone's, and `status` reaches closed ones. Status names are the tracker's own, such as Linear's Done or GitHub's Closed. A ticket needs all the labels in `label`, separated by commas. A name the tracker does not have is an error that lists the names it has. With `query` it searches everyone's tickets in every status. Text search works on Linear, GitHub and GitLab. The default limit is 20.
 - `close` with `tickets`: each ticket has its own message, and optionally its own commit and the checkout that holds it. Nobody has to have claimed it. One failure does not stop the others, and the reply first lists what needs attention. A canceled ticket is refused; reopen it first if its work did land. A single ticket with its own commit goes in `tickets` too. A ticket in an open work order is refused; close that one by itself with `mergedSha`.
 
-`list`, `close` with `tickets`, and label edits need ttt 4.4.0 or later (`source-search`, `done-list` and `strict-labels` in `ttt capabilities --toon`); `create`, `comment` and other edits need 3.22.0. An older ttt gets a refusal that names the version.
+`list`, `close` with `tickets`, and label edits need ttt 4.4.0 or later (`source-search`, `done-list` and `strict-labels` in `ttt capabilities --toon`); `create`, `comment` and other edits need 3.22.0. On GitLab, every one that posts a `body` needs 4.4.0 (`quick-action-guard`). An older ttt gets a refusal that names the version.
 
 ## Find the next ticket
 

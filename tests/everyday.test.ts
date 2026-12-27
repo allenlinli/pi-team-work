@@ -12,7 +12,7 @@ import { capsToon, fakeTtt, loadPi, type Rule, showToon, type UiSetup } from "./
 // create, comment, edit, show, list, and close with several tickets: no dialog
 // in the workspace's own project, with or without a UI.
 
-const FEATURES = ["capabilities", "show-toon", "comment-file", "handoff", "json", "list-fields", "source-search", "done-list", "strict-labels"];
+const FEATURES = ["capabilities", "show-toon", "comment-file", "handoff", "json", "list-fields", "source-search", "done-list", "strict-labels", "quick-action-guard"];
 const without = (...names: string[]) => FEATURES.filter((f) => !names.includes(f));
 const capsOf = (features: string[], workspace?: Record<string, unknown>): Rule => ({
 	match: ["capabilities", "--toon"], stdout: capsToon({ ttt: "4.4.0", features, ...(workspace ? { workspace } : {}) }),
@@ -441,4 +441,74 @@ test("the everyday temp folder holds nothing afterwards, even when ttt refuses",
 	const { files, pi } = world([CAPS, { match: ["comment"], code: 7, stdout: JSON.stringify({ v: 1, command: "comment", ok: false, error: { code: "not_found", message: "Issue SKALD-404 not found." } }) }]);
 	await assert.rejects(pi.call({ action: "comment", ticket: "404", body: "x" }, NO_UI), /SKALD-404 not found/);
 	assert.equal(existsSync(files[0]!.path), false);
+});
+
+// ---- second review
+
+test("create under a parent of another Linear team asks as for the ticket itself (R2-F004)", async () => {
+	const child = (parent: string) => ({ action: "create", title: "child", body: "Hello", parent });
+	const headless = linear({ "X-1": false }, ME, CREATED);
+	const { text, details } = await headless.pi.call(child("X-1"), NO_UI);
+	assert.match(text, /nothing was posted.*\nX-1 \(Task X-1\).*team/);
+	assert.equal(details.posted, false);
+	const no = linear({ "X-1": false }, ME, CREATED);
+	await no.pi.call(child("X-1"), { answer: false });
+	assert.match(no.pi.confirms[0]!.message, /X-1[\s\S]*Hello/);
+	const yes = linear({ "X-1": false }, ME, CREATED);
+	await yes.pi.call(child("X-1"), { answer: true });
+	const own = linear({ "MP-1": true }, ME, CREATED);
+	await own.pi.call(child("MP-1"), NO_UI);
+	assert.deepEqual(own.pi.confirms, []);
+	assert.deepEqual([headless, no, yes, own].map((w) => wrote(w).includes("create")), [false, false, true, true]);
+});
+
+test("on GitLab a write needs the ttt that refuses quick actions (R2-F005)", async () => {
+	const gitlab = { source: "gitlab", name: "GitLab", project: "wayne930242/skald", capabilities: {} };
+	const old = world([capsOf(without("quick-action-guard"), gitlab), ME, COMMENTED, CREATED]);
+	for (const params of [{ action: "comment", ticket: "42", body: "x" }, { action: "create", title: "x", body: "x" }, { action: "edit", ticket: "42", body: "x" }]) {
+		await assert.rejects(old.pi.call(params, NO_UI), new RegExp(`${params.action} needs ttt >= 4\\.4\\.0 .*quick-action-guard`));
+	}
+	assert.deepEqual(old.fake.work(), []);
+	const now = world([capsOf(FEATURES, gitlab), COMMENTED]);
+	await now.pi.call({ action: "comment", ticket: "42", body: "x" }, NO_UI);
+	const github = world([capsOf(without("quick-action-guard")), COMMENTED]);
+	await github.pi.call({ action: "comment", ticket: "42", body: "/close" }, NO_UI);
+	assert.deepEqual([now, github].map((w) => w.fake.work().map(([c]) => c)), [["comment"], ["comment"]]);
+});
+
+test("a ticket that starts with - is refused by every action, and nothing runs (R2-F007)", async () => {
+	const { fake, pi } = world([CAPS]);
+	const flag = "--related=1";
+	for (const params of [
+		{ action: "edit", ticket: flag, title: "x" }, { action: "comment", ticket: ` ${flag}`, body: "x" }, { action: "show", ticket: "-h" }, { action: "create", title: "x", parent: flag },
+		{ action: "close", tickets: [{ ticket: "42", message: "x" }, { ticket: flag, message: "x" }] }, { action: "close", ticket: flag, message: "x" },
+		{ action: "start", ticket: flag }, { action: "pickup", ticket: flag }, { action: "release", ticket: flag }, { action: "comments", ticket: flag }, { action: "attachments", ticket: flag },
+		{ action: "declare", ticket: flag, risk: "x" }, { action: "handoff", ticket: flag, branch: "b", head: "h", next: "n" },
+	]) await assert.rejects(pi.call(params, NO_UI), /ticket.*must not start with "-"/, params.action);
+	assert.deepEqual(fake.work(), []);
+});
+
+test("a Linear issue URL names its ticket in every action (R2-F008)", async () => {
+	const url = (id: string, org = "acme") => `https://linear.app/${org}/issue/${id}/fix-the-dice`;
+	const show = (id: string): Rule => ({ match: ["show", id], stdout: showToon({ id, title: `Task ${id}`, teamConfigured: true, url: url(id) }) });
+	const w = () => world([capsOf(FEATURES, { source: "linear", name: "Linear", capabilities: {} }), show("MP-2"), show("MP-3"), ME, COMMENTED, CREATED, closed(outcome("MP-2"))]);
+	const comment = w();
+	await comment.pi.call({ action: "comment", ticket: url("mp-2"), body: "x" }, NO_UI);
+	assert.deepEqual(comment.fake.work().at(-1)!.slice(0, 2), ["comment", "MP-2"]);
+	const create = w();
+	await create.pi.call({ action: "create", title: "x", parent: `${url("MP-2")}#comment-1` }, NO_UI);
+	assert.ok(create.fake.work().at(-1)!.includes("--parent=MP-2"));
+	const close = w();
+	await close.pi.call({ action: "close", tickets: [{ ticket: url("MP-2"), message: "x" }] }, NO_UI);
+	assert.deepEqual(JSON.parse(close.files[0]!.text), [{ id: "MP-2", message: "x" }]);
+	const read = w();
+	assert.equal((await read.pi.call({ action: "pickup", ticket: url("MP-2") }, NO_UI)).details.ticket, "MP-2");
+
+	// The same number in somebody else's Linear is another ticket.
+	const other = w();
+	await assert.rejects(other.pi.call({ action: "comment", ticket: url("MP-2", "other"), body: "x" }, NO_UI), /Linear workspace other.*acme/);
+	const list = await other.pi.call({ action: "close", tickets: [{ ticket: url("MP-3", "other"), message: "x" }, { ticket: url("MP-2"), message: "x" }] }, NO_UI);
+	assert.match(list.text, /^1 of 2 need attention:\n.*MP-3.*Linear workspace other/);
+	assert.deepEqual(JSON.parse(other.files[0]!.text), [{ id: "MP-2", message: "x" }]);
+	assert.deepEqual(wrote(other), ["done"]);
 });
