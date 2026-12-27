@@ -8,6 +8,7 @@ import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earend
 import { encode } from "@toon-format/toon";
 import { createTeamWork } from "../src/index.ts";
 import { type Runner, spawnRunner } from "../src/ttt.ts";
+import "./temp.ts";
 
 export const FIXTURES = fileURLToPath(new URL("./fixtures/", import.meta.url));
 export const FAKE_TTT = join(FIXTURES, "fake-ttt.mjs");
@@ -134,6 +135,12 @@ export interface FiredCtx {
 	branch?: Record<string, unknown>[];
 }
 
+/** A tool another extension registered, as far as pi tells: its name and the file it came from. */
+export interface OtherTool {
+	name: string;
+	path: string;
+}
+
 export interface Fired {
 	sections: Record<string, string>;
 	result: { message?: { customType: string; content: string; display: boolean } } | undefined;
@@ -158,12 +165,16 @@ export interface UiSetup {
 	hasUI?: boolean;
 	answer?: boolean;
 	cwd?: string;
+	/** The session's entries so far. */
+	branch?: Record<string, unknown>[];
 	/** Runs while the confirmation is open, between planning and running: to change files under setup's feet. */
 	duringConfirm?: () => void;
+	/** The call's abort signal, as pi gives it. */
+	signal?: AbortSignal;
 }
 
 /** Loads the extension against a minimal pi that records what it registers. */
-export function loadPi(env: NodeJS.ProcessEnv, extension = createTeamWork({ env })): Pi {
+export function loadPi(env: NodeJS.ProcessEnv, extension = createTeamWork({ env }), others: OtherTool[] = []): Pi {
 	const subscriptions: string[] = [];
 	const tools: ToolDefinition[] = [];
 	const confirms: { title: string; message: string }[] = [];
@@ -180,6 +191,7 @@ export function loadPi(env: NodeJS.ProcessEnv, extension = createTeamWork({ env 
 	};
 	const pi = {
 		registerTool: (definition: ToolDefinition) => tools.push(definition),
+		getAllTools: () => others.map(({ name, path }) => ({ name, sourceInfo: { path, source: path, scope: "user", origin: "package" } })),
 		on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
 			subscriptions.push(`on:${name}`);
 			handlers.set(name, [...(handlers.get(name) ?? []), handler]);
@@ -219,7 +231,7 @@ export function loadPi(env: NodeJS.ProcessEnv, extension = createTeamWork({ env 
 		async call(params, ui = {}) {
 			const ctx = {
 				cwd: ui.cwd ?? tmpdir(),
-				sessionManager: { getSessionId: () => "session-1" },
+				sessionManager: { getSessionId: () => "session-1", getBranch: () => ui.branch ?? [] },
 				hasUI: ui.hasUI ?? true,
 				ui: {
 					confirm: async (title: string, message: string) => {
@@ -230,7 +242,7 @@ export function loadPi(env: NodeJS.ProcessEnv, extension = createTeamWork({ env 
 					notify: () => {},
 				},
 			} as unknown as ExtensionToolContext;
-			const result = await tool.execute("call-1", params as never, undefined, undefined, ctx);
+			const result = await tool.execute("call-1", params as never, ui.signal, undefined, ctx);
 			const first = result.content[0];
 			return { text: first?.type === "text" ? first.text : "", details: result.details as Record<string, unknown> };
 		},
