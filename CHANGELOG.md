@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
 - `next` lists available Todo tickets across cycles and workspaces by priority, due date and age. It checks remote branches and local pi-straw-boss holders without claiming anything. Requires ttt 4.3.0 or later with `list-fields`.
 - `next` checks shared tickets across repositories, names skipped sources and parent holders, and lists only unassigned Trello cards. A call has 10 seconds and at most 60 local holder checks.
