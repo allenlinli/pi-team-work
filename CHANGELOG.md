@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 - New actions for everyday steps: `create`, `comment`, `edit`, `show` and `list`. `create` returns a todo seed, or the call that links an existing todo.
 - `close` takes several `tickets`, each with its own commit, repository and message or message file, claimed or not. What needs attention is listed first and does not stop the others. The work-order route is unchanged.
