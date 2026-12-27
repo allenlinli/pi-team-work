@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.1
+
+- On GitLab, closing a single ticket needs ttt 4.4.0, as `comment` does, so that a line such as `/reopen` in the message is refused, not run. A close through a work order does not.
+- Error messages no longer show a token that stands before an encoded `@` (`%40`), after a slash in the password, or in the query string of a remote's URL.
+- A value after `API key:` or `access key` with a space is refused as a secret. A ticket ID (`token: MP-12345`) and a path that starts with `~/` pass.
+
+- 在 GitLab 上，單張 `close` 和 `comment` 一樣需要 ttt 4.4.0；說明中若有 `/reopen` 這類的行，會拒絕而不會執行。透過工單結案則不需要。
+- 遠端網址中的權杖若在編碼過的 `@`（`%40`）之前、密碼的斜線之後，或在查詢字串裡，錯誤訊息現在也不會顯示。
+- `API key:` 和 `access key` 這種中間有空格的名稱，後面的值現在也會當成機密拒絕。任務代號（`token: MP-12345`）和以 `~/` 開頭的路徑不受影響。
+
 ## 0.10.0
 
 - New actions for everyday steps: `create`, `comment`, `edit`, `show` and `list`. `create` returns a todo seed, or the call that links an existing todo.
