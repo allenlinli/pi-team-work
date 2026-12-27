@@ -15,7 +15,7 @@ test("start reads the ticket, claims it, and returns the latest handoff and a to
 	const fake = fakeTtt([
 		CAPS,
 		{ match: ["show"], stdout: showToon({}, [handoffBlock({ next: "Newest step" }), handoffBlock({ head: "old", next: "Older step" })]) },
-		{ match: ["claim"], stdout: "✅ Claimed SKALD-42\nNext: bun test\n" },
+		{ match: ["claim"], stdout: "✅ Claimed SKALD-42\n⚠️ Already in progress\nNext: bun test\n", stderr: "Warning: check the order\n" },
 	]);
 	const { text, details } = await loadPi(fake.env).call({ action: "start", ticket: "42", order: "auto", project: "skald" });
 	assert.deepEqual(fake.work(), [
@@ -23,8 +23,12 @@ test("start reads the ticket, claims it, and returns the latest handoff and a to
 		["claim", "SKALD-42", "--order", "auto", "--project", "skald"],
 	]);
 	assert.match(text, /Claimed SKALD-42/);
-	assert.match(text, /next: Newest step/);
-	assert.match(text, /ttt claim said:\n✅ Claimed SKALD-42/);
+	assert.match(text, /status: Open/);
+	assert.match(text, /Handoff by/);
+	assert.match(text, /⚠️ Already in progress/);
+	assert.match(text, /Warning: check the order/);
+	assert.doesNotMatch(text, /ttt claim said:|Next: bun test/);
+	for (const once of ["Claimed SKALD-42", "Fix the dice roller", "https://github.com/wayne930242/skald/issues/42", "Newest step"]) assert.equal(text.split(once).length, 2, once);
 	assert.deepEqual(details.todoSeed, {
 		metadata: { ticket: "SKALD-42", ticketSource: "github" },
 		subject: "SKALD-42: Fix the dice roller",

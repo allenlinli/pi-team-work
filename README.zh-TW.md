@@ -7,7 +7,7 @@ pi-team-work 為 [pi](https://pi.dev) 提供 `team_work` 工具，透過 [ttt（
 ## 安裝
 
 ```bash
-npm install -g team-toon-tack@^3.21.0
+npm install -g team-toon-tack@latest
 pi install npm:pi-team-work
 ```
 
@@ -21,7 +21,8 @@ pi install npm:pi-team-work
 - `decline`：記錄這個專案不需要追蹤任務，保留既有工作區。
 - `forget`：清除已儲存的追蹤決定，不更動工作區。
 - `labels`：列出、新增、編輯或綁定工作區的 GitHub 或 GitLab 標籤。
-- `start`：讀取任務和最新交接，認領任務（可納入工單），並回傳建立待辦項目所需的資料。真正要動工時才執行。
+- `next`：找出可以動工的 Todo 任務，不認領。
+- `start`：動工時才認領任務，可納入工單。回覆會列出認領前的狀態、已知的優先序、警告、最新交接、留言索引和建立待辦項目所需的資料。標題和網址只列在待辦資料裡。
 - `handoff`：預覽已核對驗證資料的交接留言，確認後才張貼。
 - `declare`：預覽並確認工作者的風險申報，不必為此再貼一份交接。`declare` 和 `handoff` 都接受 `risk`，例如 `medium @ <sha40> | scope: 結帳金額 | signals: 兩條付款路由`。請填入完整的提交識別碼。pi-team-work 採用 pi-anchorloop 3.15.0 以上版本的規則：程式碼審查看 `anchorloop` 技能的 **Review** 一節，風險補申報看 `integrating/playbooks/receive-car.md`。申報需要 ttt 3.23.0 以上，它的 `ttt capabilities --toon` 會列出 `risk-declaration`。
 - `pickup`：讀取最新申報和交接，比對交接與審查所記錄的提交是否仍是遠端分支的最新提交，不認領任務。它也會回傳建立待辦項目所需的資料，可以先排進清單，之後再認領。
@@ -30,6 +31,13 @@ pi install npm:pi-team-work
 - `claims`：列出你名下停滯的任務，不更動任何一張。詳見[停滯的任務](#停滯的任務)。
 - `release`：任務的工作已經交回、又放了一天沒人接手時，把它從 In Progress 移回 Todo。
 - `close`：結束獨立任務；若任務屬於工單，合併後由負責寫入該工單的工作副本結單。
+
+把 `setup` 和 `labels` 的欄位放在 `options` 裡，例如 `{"action":"setup","options":{"source":"local","team":"APP"}}` 或 `{"action":"labels","options":{"op":"list"}}`。
+完整欄位見 [team-work 技能](skills/team-work/SKILL.md#setting-a-project-up)。
+
+ttt 回傳 `reclaimed: true`，表示這張任務原本就在你名下，狀態已是 In Progress。
+這時 `start` 會透過 pi-straw-boss 查本機和其他裝置上有誰在做，查不到時會說明。
+請先核對，避免重複動工。
 
 `start` 和 `pickup` 會列出最近十則留言，每則附上 ID、作者、時間、字數和首行預覽。
 動手前，先讀完最新一次交接後的留言；更早的留言若看來與任務有關，也要打開全文。
@@ -41,6 +49,22 @@ pi install npm:pi-team-work
 任務留言提到人時，請用對方在看板上的顯示名稱；GitHub 和 GitLab 則用登入名稱。
 工作區設有單一使用者且能查到名稱時，`start` 和 `pickup` 會在 `currentUserDisplayName` 回傳這個名稱。
 `handoff`、`declare` 和 `close` 的留言若出現「老闆」或「the boss」，工具會拒絕執行，不會預覽或張貼。
+
+## 找下一張任務
+
+`team_work {"action":"next","limit":10}` 會查目前 ttt 工作區的所有週期。
+若要把幾個工作區的任務一起排序，請用 `repos` 傳入資料夾清單。
+先查緊急和高優先序，不足時再查中，最後才查低和未設優先序的任務。
+優先序相同時，先列較早到期的，沒有期限的排在後面；期限相同就先列較早建立的。
+預設列出 10 張。
+
+候選清單只列指派給你或尚未指派的任務，別人的只計數。
+排在前面卻沒入選的任務會附上原因：子任務尚未結束、有其他任務阻擋、origin 或子模組有同一任務的分支，或本機 pi-straw-boss 查到有人持有或已排入待辦清單。
+工具只檢查來源有提供的相依資料，查詢遠端分支名稱時不會執行 `git fetch`。
+查詢失敗或 ttt 回傳的清單不完整時，會列出來源並排除受影響的任務。
+未安裝 pi-straw-boss 時，回覆會註明不知道誰持有任務。
+這項操作不詢問其他裝置，也不認領任務。
+`ttt capabilities --toon` 必須列有 `list-fields`。
 
 ## 停滯的任務
 

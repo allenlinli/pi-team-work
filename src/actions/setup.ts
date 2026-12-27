@@ -203,7 +203,7 @@ function labelsChoiceResult(params: TeamWorkParams, target: string, existing: { 
 		"",
 		...roles.flatMap((r) => (found[r].length > 0 ? [`Existing labels that look like ${ROLE_TITLES[r]}: ${found[r].join(", ")}`] : [])),
 		"Show the user the existing labels beside your proposal and ask, for each status, whether to bind an existing label or create a new one (they may edit the names).",
-		`Then call team_work action=setup source=${params.source} again with labels: { inProgress: { name }, inReview: { name }${roles.includes("canceled") ? ", canceled: { name }" : ""} } (color and description for new ones), and createLabels: true when any is new.`,
+		`Then call team_work action=setup again with options: { source: "${params.source}", labels: { inProgress: { name }, inReview: { name }${roles.includes("canceled") ? ", canceled: { name }" : ""} } }. For new labels add color and description and set options.createLabels to true.`,
 		"Also confirm the user (default: the authenticated login) and the auth mode (cli: the logged-in CLI, default; token: a variable named in tokenEnv).",
 		`${choicesLine(tokenChoices)} For auth token, offer these names as tokenEnv choices.`,
 	];
@@ -330,7 +330,7 @@ async function planForge(params: TeamWorkParams, project: Project, ttt: Ttt, ver
 		const mode = known ? (known.some((l) => sameLabel(l.name, name)) ? "bind" : "create") : "unknown";
 		const styled = choice.color !== undefined || choice.description !== undefined;
 		if (styled && mode === "bind") {
-			throw new TeamWorkRefusal(`setup: ${name} already exists, so its color and description stay; change them later with team_work action=labels op=edit. Nothing ran.`);
+			throw new TeamWorkRefusal(`setup: ${name} already exists, so its color and description stay; change them later with team_work action=labels options.op=edit. Nothing ran.`);
 		}
 		labels.push({ role, name, mode, ...(choice.color !== undefined ? { color: normalizeColor(choice.color) } : {}), ...(choice.description ? { description: choice.description } : {}) });
 	}

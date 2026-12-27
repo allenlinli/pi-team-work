@@ -7,7 +7,7 @@ pi-team-work gives [pi](https://pi.dev) a `team_work` tool for working with GitH
 ## Install
 
 ```bash
-npm install -g team-toon-tack@^3.21.0
+npm install -g team-toon-tack@latest
 pi install npm:pi-team-work
 ```
 
@@ -21,7 +21,8 @@ Run pi in the project checkout. Use `setup` to create a ttt workspace or finish 
 - `decline`: Record that the project does not need ticket tracking; leave any existing workspace intact.
 - `forget`: Clear the saved tracking decision without changing the workspace.
 - `labels`: List, create, edit, or bind the workspace's GitHub or GitLab labels.
-- `start`: Read the ticket and its latest handoff, claim it (optionally into a work order), and return a todo seed. Run it when the work begins.
+- `next`: Find Todo tickets you can start without claiming them.
+- `start`: Claim a ticket when work begins, optionally into a work order. The reply gives the status before the claim, priority if known, warnings, latest handoff, comment index and todo seed. The title and URL appear in the seed.
 - `handoff`: Preview an evidence-checked handoff comment and post it after you confirm.
 - `declare`: Preview and confirm a worker’s risk declaration without posting another handoff. Pass `risk` here or on `handoff`: `medium @ <sha40> | scope: checkout totals | signals: two payment routes`. Use the full commit ID. pi-team-work uses pi-anchorloop ≥3.15.0 for review and risk re-declaration rules. See the `anchorloop` skill’s **Review** rule and `integrating/playbooks/receive-car.md`, respectively. These writes require ttt 3.23.0 or later, which lists `risk-declaration` in `ttt capabilities --toon`.
 - `pickup`: Read the latest declaration and handoff, and check its head and reviewed head against the remote branch, without claiming the ticket. It returns the same todo seed, so you can put a ticket on a list and claim it later.
@@ -30,6 +31,13 @@ Run pi in the project checkout. Use `setup` to create a ttt workspace or finish 
 - `claims`: List your tickets that stand still, without changing any of them. See [Tickets that stand still](#tickets-that-stand-still).
 - `release`: Move one ticket from In Progress back to Todo when its work was given back and nobody took it for a day.
 - `close`: Complete a standalone ticket, or close its work order after merge from the checkout that owns the order.
+
+Put `setup` and `labels` fields inside `options`, for example `{"action":"setup","options":{"source":"local","team":"APP"}}` or `{"action":"labels","options":{"op":"list"}}`.
+See the [team-work skill](skills/team-work/SKILL.md#setting-a-project-up) for all fields.
+
+When ttt reports `reclaimed: true`, the ticket was already In Progress under your account.
+`start` asks pi-straw-boss who is working on it, including on other devices, and reports unknown holders if it cannot tell.
+Check before starting the same work twice.
 
 `start` and `pickup` show the newest ten comments, with each ID, author, timestamp, length, and first line.
 Before working, read the comments posted since the latest handoff and any older ones that look relevant.
@@ -41,6 +49,22 @@ For older previews, use `list=true before=<oldest-id-on-page>`; `limit` defaults
 Name people in ticket comments by their tracker display name (login on GitHub and GitLab).
 `start` and `pickup` return `currentUserDisplayName` when the workspace identifies one person.
 `handoff`, `declare`, and `close` reject text containing “the boss” or 「老闆」 before previewing or posting it.
+
+## Find the next ticket
+
+`team_work {"action":"next","limit":10}` reads all cycles in the current ttt workspace.
+Pass `repos` as a list of workspace folders to rank them together.
+It starts with urgent and high, adds medium if needed, then low and unprioritized tickets.
+Within each priority, earlier due dates come first, undated tickets last, and ties go to the oldest ticket.
+The default limit is 10.
+
+Only your tickets and unassigned ones qualify.
+The reply counts other people's tickets and explains nearby exclusions: open children, blockers, a branch naming the ticket at origin or in a submodule, or work held or listed in pi-straw-boss on this computer.
+It checks the dependency fields the source supplies and reads remote branch names without fetching.
+It names failed checks and leaves out affected tickets, including an incomplete list from ttt.
+Without pi-straw-boss, it reports that holders are unknown.
+It does not ask other devices or claim anything.
+`ttt capabilities --toon` must list `list-fields`.
 
 ## Tickets that stand still
 

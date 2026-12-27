@@ -147,7 +147,7 @@ export function describeTicket(t: TicketInfo): string {
 	return [`${t.id}: ${t.title}`, `status: ${t.status} (${t.state})${priority} | assigned: ${assignees}${labels}`, ...(t.url ? [t.url] : [])].join("\n");
 }
 
-export function describeHandoff(h: Handoff): string {
+export function describeHandoff(h: Handoff, includeNext = true): string {
 	const lines = [`Handoff by ${h.by} at ${h.at}`, `branch: ${h.branch} @ ${h.head}`];
 	if (h.reviewed_head) lines.push(`review: ${h.review ?? "?"} on ${h.reviewed_head}`);
 	for (const t of h.tests) lines.push(`test: ${t.command} @ ${t.sha} = ${t.result}`);
@@ -155,6 +155,6 @@ export function describeHandoff(h: Handoff): string {
 	if (h.pr !== undefined) lines.push(`pr: ${h.pr}`);
 	if (h.order) lines.push(`order: ${h.order}`);
 	if (h.released) lines.push("released: the poster took back its claim");
-	lines.push(`next: ${h.next}`);
+	if (includeNext) lines.push(`next: ${h.next}`);
 	return lines.join("\n");
 }

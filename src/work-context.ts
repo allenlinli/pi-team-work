@@ -1,7 +1,7 @@
-/** What `start` and `pickup` learn from sb about a ticket's work. Without sb, or when it does not answer, they say nothing of it. */
+/** Pool returns and idle claims are optional. A re-claim explicitly reports unknown holders. */
 
 import { age, type Clock, each, fold, record, text } from "./around.ts";
-import { type CameBack, cameBack, createSb, isCar, sbCli, works } from "./sb.ts";
+import { askOwners, type CameBack, cameBack, createSb, describeRow, holds, isCar, sbCli, works } from "./sb.ts";
 import type { Ttt } from "./ttt.ts";
 
 /** How many earlier claims one start asks sb about, the newest: each question starts a process. */
@@ -9,6 +9,7 @@ const CLAIMS = 6;
 
 export interface WorkContext {
 	readonly clock: Clock;
+	holderLine(ttt: Ttt, ticket: string): Promise<string>;
 	cameBack(ttt: Ttt, ticket: string): Promise<CameBack | undefined>;
 	/** The tickets this session claimed before that have no worker and no car. */
 	idleClaims(ttt: Ttt, ticket: string): Promise<{ tickets: string[]; text: string } | undefined>;
@@ -37,6 +38,19 @@ export function workContext(tools: Tools, clock: Clock, session?: SessionView): 
 	return {
 		clock,
 		cameBack: async (ttt, ticket) => ((items) => (items ? cameBack(items, ticket) : undefined))(await sbOf(ttt)?.items(true)),
+		async holderLine(ttt, ticket) {
+			const sb = sbOf(ttt);
+			if (!sb) return "Holders not known: no sb here.";
+			const owners = (await askOwners(sb, [ticket], clock)).get(ticket);
+			if (!owners) return "sb owner failed: holders not known.";
+			const lines = [
+				...owners.rows.filter(r => holds(r, clock.now())).map(describeRow),
+				...owners.peers.flatMap(p => p.hit ? [`held on ${p.device}${p.relation ? ` (${p.relation})` : ""}`] : p.listed ? [`listed on ${p.device}`] : []),
+				...owners.silent.map(s => `${s.device}: unknown (${s.why})`),
+				...owners.gaps.map(part => `${part}: unknown`),
+			];
+			return `sb owner ${ticket}: ${[...new Set(lines)].join("; ") || "no holder reported"}.`;
+		},
 		async idleClaims(ttt, ticket) {
 			if (!session) return undefined;
 			const own = session.getSessionId(), started = startedHere(session.getBranch());

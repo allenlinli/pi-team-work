@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- `next` lists available Todo tickets across cycles and workspaces by priority, due date and age. It checks remote branches and local pi-straw-boss holders without claiming anything. Requires ttt's `list-fields` capability.
+- `start` keeps ttt warnings but no longer repeats the title, URL, next step or pool return outside the todo seed.
+- When ttt reports `reclaimed: true`, `start` says the ticket was already yours and reports who pi-straw-boss sees working on it.
+- `setup` and `labels` now take their fields in `options`, validated when called. The tool description and schema together stay under 6,600 characters.
+
+- 新增唯讀的 `next`，跨週期和工作區查詢可動工的 Todo 任務，依優先序、期限和建立時間排序。它會查遠端分支和本機 pi-straw-boss 的持有紀錄，不會認領任務。需要 ttt 的 `list-fields` 功能。
+- `start` 保留 ttt 警告，標題、網址、下一步和工作交回紀錄只列在待辦資料裡。
+- ttt 回傳 `reclaimed: true` 時，`start` 會提醒你這張任務原本就在你名下，並列出 pi-straw-boss 查到的持有人。
+- `setup` 和 `labels` 的欄位改放在 `options`，呼叫時才驗證。工具說明和參數定義合計不超過 6,600 字元。
+
 ## 0.8.0
 
 - New read-only `claims` action: your tickets that stand still. It lists In Progress tickets without an owner or without work for 3 days, In Review tickets with no car, owner or activity for 7 days, and Done tickets whose own checklist has open boxes. A device that did not answer is named and never counts as “no owner”; a long list is asked in batches, oldest claims first. It needs ttt 3.22.0; owners and cars need pi-straw-boss.

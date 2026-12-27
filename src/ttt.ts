@@ -172,7 +172,11 @@ const said = (value: unknown): value is string => typeof value === "string" && v
 
 /** The data of one `--json` run. Command and envelope version must match, else what ttt did is not known. */
 export async function dataOf(ttt: Ttt, args: string[], command: string): Promise<Record<string, unknown>> {
-	const result = await ttt.run([...args, "--json"]);
+	return resultData(await ttt.run([...args, "--json"]), command);
+}
+
+/** For actions that also need the original run's warnings. */
+export function resultData(result: RunResult, command: string): Record<string, unknown> {
 	let doc: unknown;
 	try { doc = JSON.parse(result.stdout); } catch { /* No usable envelope. */ }
 	if (isRecord(doc) && doc.v === 1 && doc.command === command) {

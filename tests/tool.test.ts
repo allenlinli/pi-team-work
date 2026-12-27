@@ -38,6 +38,31 @@ test("only prompt.ts handles session events; only seam.ts answers the two pool r
 	}
 });
 
+test("description and parameters together fit 6,600 characters, including next and the options envelope", () => {
+	const { tool } = loadPi({});
+	const schema = JSON.stringify(tool.parameters);
+	const size = tool.description.length + schema.length;
+	assert.ok(size <= 6600, `team_work: ${size} characters`);
+	assert.match(tool.description, /action=next/);
+	assert.match(schema, /"repos"/);
+	assert.match(schema, /"options"/);
+	assert.doesNotMatch(schema, /"tokenEnv"|"createLabels"|"role"/);
+});
+
+test("setup and labels take validated options, without copying their schema into the prompt", async () => {
+	const fake = fakeTtt([{ match: ["--version"], stdout: "3.20.0" }, { match: ["label", "--help"], stdout: "ttt label list, create, edit, bind" }]);
+	const pi = loadPi(fake.env);
+	for (const options of [{ source: "bogus" }, { shareProject: "no" }, { labels: { inReview: { name: 2 } } }, { token: "do-not-echo" }, { action: "decline" }]) {
+		await assert.rejects(pi.call({ action: "setup", options }), (e: Error) => /options/.test(e.message) && !e.message.includes("do-not-echo"));
+	}
+	await assert.rejects(pi.call({ action: "labels", options: { role: "bogus" } }), /options/);
+	assert.deepEqual(fake.calls(), []);
+	const setup = await pi.call({ action: "setup", options: { source: "local", team: "MP" } }, { cwd: fake.dir, hasUI: false });
+	assert.match(setup.text, /--team=MP/);
+	const edit = await pi.call({ action: "labels", options: { op: "edit", name: "wip", newName: "doing" } }, { hasUI: false });
+	assert.match(edit.text, /label edit wip --name=doing/);
+});
+
 test("the capability check runs once per workspace folder in a session", async () => {
 	const fake = fakeTtt([CAPS, { match: ["show"], stdout: showToon() }]);
 	const pi = loadPi(fake.env);

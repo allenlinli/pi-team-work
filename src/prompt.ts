@@ -44,8 +44,8 @@ export function setupInstruction(project: Project): string {
 		`1. An external tracker: ${external}.`,
 		"2. A local ttt board (recommend this as the minimum, even for a solo developer: no account, the tickets stay in .ttt/local).",
 		"3. No ticket tracking.",
-		"After the answer, call `team_work action=setup` with the chosen source, or `team_work action=decline` for no.",
-		"For GitHub or GitLab, setup first lists the repo's labels: propose In Progress and In Review label names (and colors if useful) in the style of the existing labels, show them beside the existing ones, and let the user bind existing labels or create the proposed ones and edit their names; then call setup again with `labels` (and `createLabels: true` for new ones).",
+		"After the answer, call `team_work action=setup` with `options: { source: <choice> }`, or `team_work action=decline` for no.",
+		"For GitHub or GitLab, setup first lists the repo's labels: propose In Progress and In Review label names (and colors if useful) in the style of the existing labels, show them beside the existing ones, and let the user bind existing labels or create the proposed ones and edit their names; then call setup again with `labels` (and `createLabels: true` for new ones) inside `options`.",
 		"setup shows the user the ttt init options (source, repo, user, labels, auth) and runs only after they confirm. Never put a token value in any argument; Linear and Trello keys come from the environment.",
 		"Ask only once: if the user dismisses the question, do not ask again in this session. Once a decision is recorded this project is never asked again.",
 	].join("\n");
@@ -56,7 +56,7 @@ export function personalInstruction(workspace: WorkspaceStatus): string {
 	return [
 		`This project shares its ttt settings in .ttt/project.toon (${workspaceTarget(workspace)}), but the user has no personal ttt config here yet.`,
 		"At the first suitable moment (once the user's current request is clear, not in the middle of a tool chain), ask the user once, with your question tool, whether to set up their personal ttt config for this shared project, so they can claim and hand off its tickets. Offer yes or no; this is not the full setup: the source, target, and labels are the team's and stay as they are.",
-		"For yes, call `team_work action=setup` without source or labels. On GitHub or GitLab confirm the user (default: the authenticated login) and auth (cli by default, or token with tokenEnv naming a variable that is set); Trello needs user (the member); Linear and Trello keys come from the environment. setup shows the shared target and that confirming it lets the user's credentials go to that host, and runs only after they confirm.",
+		"For yes, call `team_work action=setup` without source or labels. Put personal fields inside `options`. On GitHub or GitLab confirm the user (default: the authenticated login) and auth (cli by default, or token with tokenEnv naming a variable that is set); Trello needs user (the member); Linear and Trello keys come from the environment. setup shows the shared target and that confirming it lets the user's credentials go to that host, and runs only after they confirm.",
 		"For no, call `team_work action=decline`. Ask only once: if the user dismisses the question, do not ask again in this session.",
 	].join("\n");
 }

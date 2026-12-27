@@ -9,6 +9,7 @@
  * work nobody has. It needs neither sb nor a subagent host.
  */
 
+import { resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { attachments } from "./actions/attachments.ts";
 import { claims } from "./actions/claims.ts";
@@ -16,13 +17,14 @@ import { close } from "./actions/close.ts";
 import { comments } from "./actions/comments.ts";
 import { type Confirmer, declare, handoff } from "./actions/handoff.ts";
 import { labels } from "./actions/labels.ts";
+import { next } from "./actions/next.ts";
 import { pickup } from "./actions/pickup.ts";
 import { release } from "./actions/release.ts";
-import { decline, forget, LABELS_TTT, setup } from "./actions/setup.ts";
+import { decline, forget, setup } from "./actions/setup.ts";
 import type { ActionResult } from "./actions/types.ts";
 import { type Clock, clockOf, realClock } from "./around.ts";
 import { dailySync } from "./daily-sync.ts";
-import { Params, type TeamWorkParams } from "./params.ts";
+import { Params, projectParams, type TeamWorkParams } from "./params.ts";
 import { overrideName, resolveProject, sessionEnv, workspaceDir } from "./project.ts";
 import { createPathsCache } from "./paths.ts";
 import { createSb, sbCli } from "./sb.ts";
@@ -39,21 +41,16 @@ export const TOOL_NAME = "team_work";
 
 export const DESCRIPTION = [
 	`Work a tracker ticket (GitHub, GitLab, Linear, Trello, or a local board) through ttt (team-toon-tack >= ${REQUIRED_TTT}), run in the current ttt workspace.`,
-	"action=start reads the ticket at its source with its latest handoff, then claims it with `ttt claim` (order and project put the claim in a work order); it returns a todo seed for you to add with your todo tool, passing its metadata unchanged to todo create, and a refused claim is reported, never retried.",
-	"action=handoff has ttt build and verify a handoff comment (head = origin/<branch>, reviewed head and test runs on that head or its ancestors, PR, order), shows it to the user, and posts it only when the user confirms; without a UI it returns the preview and posts nothing. Include the worker's functional risk declaration at the final head when the project uses risk. Pass only evidence you ran: verified commits, test runs, review verdicts, blockers, and one next step.",
+	"action=next lists free Todo tickets by priority, due date and age (limit, repos; needs ttt list-fields). Read-only. Checks local sb holders and remote branches, not boxes.",
+	"action=start reads then claims a ticket through ttt (order and project for a work order). If already yours, check the sb holders before working. Add the returned todo seed with its metadata unchanged. Never retry a refused claim.",
+	"action=handoff verifies and previews the handoff, posting only on user confirmation. Without UI it only previews. Pass only verified commits, tests you ran, review verdicts, blockers and one next step. Include the worker's risk at the final head if used.",
 	"action=declare previews the worker's new risk declaration and posts only after confirmation. Use risk as specified by integrating/playbooks/receive-car.md.",
-	"action=pickup is read-only: the latest worker risk declaration (including re-declarations), the latest handoff, and whether its head and reviewed head are still origin/<branch> after a fetch; it claims nothing.",
-	"pickup also returns the todo seed, which is how a ticket gets on your list; start is for the moment its work begins. Both say when and why sb gave the work back to the pool.",
-	"action=claims (no ticket) is read-only: the current user's tickets that stand still (In Progress without an owner or without work for 3 days, In Review for 7 days without a car or an owner, closed ones with open boxes), and what could not be read. action=release puts one ticket from In Progress back to Todo, status only, when its work stood in sb's pool for a day and no main, car, device, recent branch or handoff has it; else it says why not and changes nothing.",
-	"start and pickup include the newest ten comment previews. action=comments reads the full text by comment id (last by default), or pages through previews with list: true, before and limit. Full-text reads download attachments to the local pi agent directory by default; pass download: false for text alone. action=attachments downloads files from the ticket body and all comments. Neither action changes the ticket; without ttt's attachments capability they return URLs instead.",
+	"action=pickup reads the latest risk and handoff, checks head and reviewed head against origin/<branch> after fetching, and returns a todo seed without claiming. Use it to list a ticket; start when work begins. Both report pool returns.",
+	"action=claims lists the current user's stalled tickets and unread sources. action=release moves one from In Progress back to Todo (status only) after a day untaken in sb's pool, with no main, car, device, recent branch or handoff; else it refuses.",
+	"start and pickup show ten comment previews. action=comments reads one comment or lists previews. action=attachments downloads files from the ticket and all comments. Both are read-only and return URLs on older ttt.",
 	"action=close binds integrating's Handoff route ticket closer for a local work order to the copy that writes it (`ttt order close --merged <mergedSha>`), else it refuses and names who writes it; a standalone ticket closes with `ttt done -m <message>`.",
 	"Never close tickets from a todo list or a status board, and never use gh/glab issue commands for these steps.",
-	"Project actions (no ticket): action=setup runs `ttt init` non-interactively in the checkout for the source the user chose (github, gitlab, linear, trello, or local); it shows the user the exact options (source, repo, user, labels, auth, and with ttt >= 3.21 whether project settings are shared: shareProject, default false) and runs only when they confirm, then records the project as configured. In a clone whose team shared .ttt/project.toon, setup takes no source or labels: it runs ttt's personal init (user and auth only) for the shared target, after the user confirms that target.",
-	"On GitHub or GitLab a setup without labels runs nothing and returns the repo's existing labels with proposed names in their style: let the user bind existing labels or create new ones (createLabels: true, ttt >= " +
-		LABELS_TTT +
-		"), then call setup again with labels. Never pass a token value: auth token takes the variable's name in tokenEnv; Linear and Trello keys come from the environment.",
-	"action=decline records that the user wants no ticket tracking in this project, so no session asks again; action=forget clears the decision.",
-	`action=labels changes the workspace's forge labels through \`ttt label\` (ttt >= ${LABELS_TTT}): op list reads; create, edit, and bind (role in-progress, in-review, canceled) run only after the user confirms.`,
+	"For setup and labels pass options as in the team-work skill; writes need confirmation. decline records no tracking; forget clears the decision.",
 ].join(" ");
 
 function required(params: TeamWorkParams, names: (keyof TeamWorkParams)[]): void {
@@ -141,7 +138,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 			name: TOOL_NAME,
 			label: "Team Work",
 			description: DESCRIPTION,
-			promptSnippet: "Set up ticket tracking for a project, edit its labels, read ticket comments, and start, hand off, re-declare risk, pick up, or close a tracker ticket through ttt",
+			promptSnippet: "Find free tickets, work them through ttt, read comments and set up tracking or labels",
 			parameters: Params,
 			async execute(_toolCallId, raw, signal, _onUpdate, ctx) {
 				const params = raw as TeamWorkParams;
@@ -154,7 +151,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 				let result: ActionResult;
 				switch (params.action) {
 					case "setup":
-						result = await setup(params, {
+						result = await setup(projectParams(params), {
 							...project,
 							ttt: (cwd, override) => createTtt(runner, override ?? env, cwd, signal),
 							ui,
@@ -172,8 +169,27 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 						result = await forget(project);
 						break;
 					case "labels":
-						result = await labels(createTtt(runner, env, ctx.cwd, signal), params, ui);
+						result = await labels(createTtt(runner, env, ctx.cwd, signal), projectParams(params), ui);
 						break;
+					case "next": {
+						const dirs = [...new Set((params.repos ?? ["."]).map(dir => resolve(ctx.cwd, dir)))];
+						const workspaces = await Promise.all(dirs.map(async cwd => {
+							// An explicit sibling workspace must not inherit this session's ttt override.
+							const vars = { ...env };
+							if (cwd !== ctx.cwd) { delete vars.TOON_DIR; delete vars.LINEAR_TOON_DIR; }
+							const ttt = createTtt(runner, vars, cwd, signal);
+							if (!(await capsOf(ttt)).features.includes("list-fields")) {
+								checked.delete(cwd);
+								throw new TeamWorkRefusal(`next needs ttt with list-fields. Upgrade with \`npm i -g team-toon-tack@latest\`.`);
+							}
+							const ws = workspaceDir(vars, cwd, true), repo = await resolveProject(cwd);
+							if (repo.mismatch) throw new TeamWorkRefusal(`next: git reports a different checkout for ${cwd}; branches unknown.`);
+							const names = ws ? currentUserNames(await paths.lookup(vars, cwd, repo, ws.dir)) : [];
+							return { ttt, top: repo.checkout, names, sb: sbOf(pi, ttt) };
+						}));
+						result = await next(workspaces, params.limit ?? 10, clock.now);
+						break;
+					}
 					case "claims": {
 						const ttt = createTtt(runner, env, ctx.cwd, signal);
 						result = await claims(ttt, await capsOf(ttt), { clock: clockOf(clock, signal), project: await resolveProject(ctx.cwd), sb: sbOf(pi, ttt), sync: () => syncToday(ttt, 120_000) });
@@ -208,7 +224,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 					}
 					default:
 						throw new TeamWorkRefusal(
-							`Unknown action ${String((params as { action: unknown }).action)}: use start, handoff, declare, pickup, comments, attachments, release, close, setup, decline, forget, labels, or claims.`,
+							`Unknown action ${String((params as { action: unknown }).action)}: use next, start, handoff, declare, pickup, comments, attachments, release, close, setup, decline, forget, labels, or claims.`,
 						);
 				}
 				return { content: [{ type: "text", text: result.text }], details: result.details };
