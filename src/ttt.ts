@@ -80,6 +80,21 @@ export interface Capabilities {
 	workspace: Workspace | null;
 }
 
+/** The first ttt that lists each ability. */
+const SINCE = { "comment-file": "3.18.0", json: "3.22.0", "source-search": "4.4.0", "done-list": "4.4.0", "strict-labels": "4.4.0", "quick-action-guard": "4.4.0" } as const;
+export type Ability = keyof typeof SINCE;
+
+/** This ttt lacks an ability; once it is upgraded the same call works. */
+export class LacksAbility extends TeamWorkRefusal {}
+
+/** Refuses when this ttt lacks an ability the action needs, naming the version that has it. */
+export function requireAbilities(caps: Capabilities, action: string, needs: readonly Ability[], so = "Nothing ran."): void {
+	const missing = needs.filter((ability) => !caps.features.includes(ability));
+	if (!missing.length) return;
+	const since = missing.map((ability) => SINCE[ability]).sort(compareVersions).at(-1);
+	throw new LacksAbility(`${action} needs ttt >= ${since} (${missing.join(", ")}); this is ttt ${caps.ttt}. ${so} Upgrade with \`npm i -g team-toon-tack@^${since}\`.`);
+}
+
 /** All of a URL up to its last "@", written as %40 or not, and its query: a remote's URL may hold a token in either. */
 const bareUrl = (_url: string, scheme: string, rest: string) =>
 	// "https://example.com/@bob" names a page: one "@", at the start of a path segment, and no host after it.

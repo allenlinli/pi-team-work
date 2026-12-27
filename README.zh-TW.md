@@ -89,7 +89,7 @@ GitHub 和 GitLab 的工作區只能寫入一個儲存庫，其他儲存庫的�
 - `list`：沒有 `query` 時列出你所有未結束狀態的任務，包括 In Review 和 Backlog；`assignee: "any"` 列出所有人的，`status` 可查已結束的。狀態名稱以追蹤來源為準，例如 Linear 的 Done、GitHub 的 Closed。`label` 可用逗號分隔多個標籤，任務必須全部都有。來源沒有的名稱會回報錯誤，並列出可用的名稱。有 `query` 時會搜尋所有人、所有狀態的任務。文字搜尋支援 Linear、GitHub 和 GitLab。預設列出 20 張。
 - `close` 搭配 `tickets`：每張任務各有自己的說明，也可以附上自己的提交和該提交所在的工作目錄，沒有人認領過的任務也能結案。一張失敗不影響其他張，回覆會先列出需要處理的任務。已取消的任務會遭拒；如果工作其實已經完成，請先重新開啟。只有一張任務、但有自己的提交時，也請用 `tickets`。未結束的工單裡的任務會遭拒，請單獨用 `mergedSha` 結案。
 
-`list`、搭配 `tickets` 的 `close` 和標籤修改需要 ttt 4.4.0 以上版本（`ttt capabilities --toon` 會列出 `source-search`、`done-list` 和 `strict-labels`）；`create`、`comment` 和其他修改需要 3.22.0。在 GitLab 上，凡是張貼 `body` 的操作都需要 4.4.0（`quick-action-guard`）。版本太舊時，工具會拒絕並寫出需要的版本。
+`list`、搭配 `tickets` 的 `close` 和標籤修改需要 ttt 4.4.0 以上版本（`ttt capabilities --toon` 會列出 `source-search`、`done-list` 和 `strict-labels`）；`create`、`comment` 和其他修改需要 3.22.0。在 GitLab 上，凡是張貼 `body` 的操作，以及會張貼 `message` 的單張 `close`，都需要 4.4.0（`quick-action-guard`）。版本太舊時，工具會拒絕並寫出需要的版本。
 
 ## 找下一張任務
 

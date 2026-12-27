@@ -7,7 +7,7 @@ import { encode } from "@toon-format/toon";
 import { ANCHOR_PLACEHOLDER } from "../src/actions/start.ts";
 import { createTeamWork } from "../src/index.ts";
 import { type Runner, spawnRunner } from "../src/ttt.ts";
-import { capsToon, fakeTtt, loadPi, type Rule, showToon, type UiSetup } from "./helpers.ts";
+import { capsToon, FIXTURES, fakeTtt, loadPi, type Rule, showToon, type UiSetup } from "./helpers.ts";
 
 // create, comment, edit, show, list, and close with several tickets: no dialog
 // in the workspace's own project, with or without a UI.
@@ -474,6 +474,26 @@ test("on GitLab a write needs the ttt that refuses quick actions (R2-F005)", asy
 	const github = world([capsOf(without("quick-action-guard")), COMMENTED]);
 	await github.pi.call({ action: "comment", ticket: "42", body: "/close" }, NO_UI);
 	assert.deepEqual([now, github].map((w) => w.fake.work().map(([c]) => c)), [["comment"], ["comment"]]);
+});
+
+test("on GitLab a single close needs that ttt too, unless a work order closes the ticket (R3-F002)", async () => {
+	const gitlab = { source: "gitlab", name: "GitLab", project: "wayne930242/skald", capabilities: {} };
+	const old = capsOf(without("quick-action-guard", "done-list"), gitlab);
+	const show: Rule = { match: ["show", "--remote"], stdout: showToon() };
+	const free: Rule = { match: ["order", "list"], stdout: "" };
+	const call = { action: "close", ticket: "42", message: "Done.\n/close" };
+	const refused = world([old, show, free]);
+	for (let i = 1; i <= 2; i++) {
+		await assert.rejects(refused.pi.call(call, NO_UI), /close needs ttt >= 4\.4\.0 \(quick-action-guard\).*Nothing changed/);
+		assert.ok(!refused.fake.work().some(([c]) => c === "done"));
+		// An upgrade in between is seen: the ability is asked again each time
+		assert.equal(refused.fake.calls().filter(({ argv }) => argv[0] === "capabilities").length, i);
+	}
+	const github = world([capsOf(without("quick-action-guard", "done-list")), show, free, { match: ["done"], stdout: "" }]);
+	await github.pi.call(call, NO_UI);
+	const held = world([old, show, { match: ["order", "list"], stdout: "demo/2026-11-30-a  sealed  1 in-review  owner me@box\n" }, { match: ["order", "show"], stdout: readFileSync(join(FIXTURES, "order-open.toon"), "utf8") }, { match: ["order", "close"], stdout: "" }]);
+	await held.pi.call({ ...call, mergedSha: "9a8b7c6" }, NO_UI);
+	assert.deepEqual([github, held].map((w) => w.fake.work().at(-1)!.slice(0, 2)), [["done", "SKALD-42"], ["order", "close"]]);
 });
 
 test("a ticket that starts with - is refused by every action, and nothing runs (R2-F007)", async () => {

@@ -14,7 +14,7 @@ import { oneLine, record } from "../around.ts";
 import { askUnlessOwn, type Gate, whyOutside } from "../own-project.ts";
 import { withFile } from "../posting.ts";
 import { named, readTicket } from "../ticket.ts";
-import { isRecord, type RunResult, resultData, TeamWorkRefusal, type Ttt, writing } from "../ttt.ts";
+import { isRecord, type RunResult, requireAbilities, resultData, TeamWorkRefusal, type Ttt, writing } from "../ttt.ts";
 import { type ActionResult, tail } from "./types.ts";
 
 const UNKNOWN = "Some may be closed. ttt skips a ticket that is already done, so it is safe to repeat the same call.";
@@ -114,6 +114,8 @@ export async function close(ttt: Ttt, params: CloseParams, gate: Gate): Promise<
 
 	// ttt done completes from local data only a ticket this workspace claimed; any other comes from the source
 	if (!params.message?.trim()) throw new TeamWorkRefusal(`${id} is standalone: closing it needs a message, the completion comment ttt done posts.`);
+	// As for a comment: only that ttt refuses a line GitLab would run, such as /reopen.
+	if (gate.caps.workspace?.source === "gitlab") requireAbilities(gate.caps, "close", ["quick-action-guard"], "Nothing changed.");
 	const stop = await askUnlessOwn(gate, "close", [id], [await whyOutside(ttt, gate.caps, id)], params.message);
 	if (stop) return stop;
 	if (gate.caps.features.includes("done-list")) return closeList(ttt, [{ id, message: params.message, ...(params.mergedSha ? { commit: params.mergedSha } : {}) }]);

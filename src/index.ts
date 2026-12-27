@@ -38,7 +38,7 @@ import { checkTrackerComment } from "./tracker-comment.ts";
 import { refuseFlags, ticketOf } from "./ticket-ref.ts";
 import { registerSeam, startForSession } from "./seam.ts";
 import { registerPrompt } from "./prompt.ts";
-import { type Capabilities, checkCapabilities, createTtt, REQUIRED_TTT, type Runner, spawnRunner, TeamWorkRefusal, type Ttt, UPGRADE } from "./ttt.ts";
+import { type Capabilities, checkCapabilities, createTtt, LacksAbility, REQUIRED_TTT, type Runner, spawnRunner, TeamWorkRefusal, type Ttt, UPGRADE } from "./ttt.ts";
 import { type WorkContext, workContext } from "./work-context.ts";
 
 export type { TeamWorkParams } from "./params.ts";
@@ -122,7 +122,10 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 				return release(ttt, ticket, caps, { clock: clockOf(clock, signal), project: await resolveProject(cwd), sb: sbOf(pi, ttt), names });
 			case "close":
 				refuseElsewhere(caps, [ticket]);
-				return close(ttt, { ...params, ticket }, { caps, ui, personalMissing, ...(signal ? { signal } : {}) });
+				return close(ttt, { ...params, ticket }, { caps, ui, personalMissing, ...(signal ? { signal } : {}) }).catch((error) => {
+					if (error instanceof LacksAbility) checked.delete(cwd);
+					throw error;
+				});
 			default:
 				throw new TeamWorkRefusal(`${params.action} is not a ticket action.`);
 		}

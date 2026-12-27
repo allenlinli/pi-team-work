@@ -15,7 +15,7 @@ import { askUnlessOwn, type Gate, refuseElsewhere, whyOutside } from "./own-proj
 import type { TeamWorkParams } from "./params.ts";
 import { readText, sessionPath } from "./posting.ts";
 import { ticketOf } from "./ticket-ref.ts";
-import { compareVersions, TeamWorkRefusal, type Ttt } from "./ttt.ts";
+import { type Ability, requireAbilities, TeamWorkRefusal, type Ttt } from "./ttt.ts";
 
 type Field = keyof TeamWorkParams;
 
@@ -29,9 +29,6 @@ const FIELDS = {
 	close: ["ticket", "message", "mergedSha", "tickets"],
 } as const satisfies Record<string, readonly Field[]>;
 type Everyday = keyof typeof FIELDS;
-
-/** The first ttt that lists each ability. */
-const SINCE = { "comment-file": "3.18.0", json: "3.22.0", "source-search": "4.4.0", "done-list": "4.4.0", "strict-labels": "4.4.0", "quick-action-guard": "4.4.0" } as const;
 
 /** Whether the caller meant something by it: some models fill every optional field with an empty value or false. */
 const given = (value: unknown) => value !== undefined && value !== null && value !== "" && value !== false && !(Array.isArray(value) && value.length === 0);
@@ -108,14 +105,11 @@ export function prepare(raw: TeamWorkParams, cwd: string, env: NodeJS.ProcessEnv
 export function checkAbilities({ params }: Prepared, caps: Gate["caps"]): void {
 	// Without a dialog, a line such as /close must not run as a GitLab command: that ttt refuses it.
 	const guard = caps.workspace?.source === "gitlab" && params.body !== undefined ? ["quick-action-guard" as const] : [];
-	const needs: Record<Everyday, (keyof typeof SINCE)[]> = {
+	const needs: Record<Everyday, Ability[]> = {
 		create: ["json", ...guard], comment: ["json", "comment-file", ...guard], show: [], list: ["json", "source-search"], close: ["json", "done-list"],
 		edit: ["json", ...guard, ...(params.label !== undefined ? ["strict-labels" as const] : [])],
 	};
-	const missing = needs[params.action as Everyday].filter((feature) => !caps.features.includes(feature));
-	if (!missing.length) return;
-	const since = missing.map((feature) => SINCE[feature]).sort(compareVersions).at(-1);
-	throw new TeamWorkRefusal(`${params.action} needs ttt >= ${since} (${missing.join(", ")}); this is ttt ${caps.ttt}. Nothing ran. Upgrade with \`npm i -g team-toon-tack@^${since}\`.`);
+	requireAbilities(caps, params.action, needs[params.action as Everyday]);
 }
 
 export async function runEveryday(ttt: Ttt, { params, items }: Prepared, gate: Gate): Promise<ActionResult> {
