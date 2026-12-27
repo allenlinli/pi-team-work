@@ -18,6 +18,7 @@ const TIERS = ["urgent,high", "medium", "low,none"];
 export interface NextWorkspace {
 	ttt: Ttt;
 	top: string;
+	tops: string[];
 	source: string;
 	project?: string;
 	sb?: Sb;
@@ -30,6 +31,7 @@ interface Board extends NextWorkspace {
 	failed?: boolean;
 }
 interface Candidate {
+	sourceId?: string;
 	boards: Board[];
 	id: string;
 	title: string;
@@ -98,7 +100,7 @@ async function tier(board: Board, priorities: string, notes: Set<string>): Promi
 		if (due && (!/^\d{4}-\d{2}-\d{2}(?:T\S+)?$/.test(due) || !Number.isFinite(Date.parse(due)))) throw new Error(`invalid due date for ${id}`);
 		const owner = assignment(t, board);
 		if (board.source === "local" && (t.children === undefined || t.blockers === undefined)) owner.unknown = "local dependencies not known";
-		found.push({ boards: [board], id, priority, title: oneLine(t.title, 44), due, parent, created: Number.isFinite(created) ? created : Infinity,
+		found.push({ boards: [board], sourceId: text(t.sourceId), id, priority, title: oneLine(t.title, 44), due, parent, created: Number.isFinite(created) ? created : Infinity,
 			...owner, reason: open ? "has open sub-tickets" : blockers.length ? `blocked by ${oneLine(blockers.join(", "), 80)}` : undefined });
 	}
 	return found;
@@ -113,11 +115,12 @@ function compare(a: Candidate, b: Candidate): number {
 function merge(rows: Candidate[], boards: Board[]): Candidate[] {
 	const unique = new Map<string, Candidate>();
 	for (const t of rows) {
-		const board = t.boards[0]!, key = `${board.key}:${fold(t.id)}`, existing = unique.get(key);
+		const board = t.boards[0]!, key = board.source !== "local" && t.sourceId ? `${board.source}:${t.sourceId}` : `${board.key}:${fold(t.id)}`, existing = unique.get(key);
 		if (!existing) {
 			t.boards = [board, ...boards.filter(b => b !== board && b.key === board.key)];
 			unique.set(key, t);
 		} else {
+			if (!existing.boards.includes(board)) existing.boards.push(board);
 			existing.reason ??= t.reason;
 			existing.unknown ??= t.unknown;
 			existing.parent ??= t.parent;
@@ -127,10 +130,11 @@ function merge(rows: Candidate[], boards: Board[]): Candidate[] {
 	return [...unique.values()].sort(compare);
 }
 
-function branchFor(t: Candidate, id: string): string | undefined {
+function branchFor(t: Candidate, id: string, all: Board[]): string | undefined {
 	const number = /(?:^|[-#])(\d+)$/.exec(id)?.[1];
 	const forgePart = number && new RegExp(`(?:^|/)${number}-`);
-	for (const board of t.boards) {
+	const mine = t.boards[0]!;
+	for (const board of mine.source === "linear" ? all.filter(b => b.source === "linear") : t.boards) {
 		const forge = board.source === "github" || board.source === "gitlab";
 		const branch = board.branches?.find(name => branchNames(name, id) || (forge && forgePart && forgePart.test(name)));
 		if (branch) return `branch ${oneLine(branch, 100)}`;
@@ -185,10 +189,17 @@ export async function next(workspaces: NextWorkspace[], limit: number, now: () =
 		try { boards.push(await boardOf(workspace, notes)); }
 		catch (error) { unread.add(workspace.source); failed(workspace, "ttt config", error); }
 	}
+	for (const b of boards) {
+		if (unread.has(b.source)) problems.push(`${repo(b)}: not searched because another ${b.source} config failed; tickets not known`);
+	}
 	let count = 0;
-	for (const priorities of TIERS) {
+	for (const [tierIndex, priorities] of TIERS.entries()) {
 		const active = boards.filter(b => !b.failed && !unread.has(b.source));
-		if (!active.length || free.length >= limit || lookup.stopped()) break;
+		if (!active.length || free.length >= limit) break;
+		if (lookup.stopped()) {
+			if (!deadline.aborted) problems.push(`Not searched: ${TIERS.slice(tierIndex).flatMap(tier => tier.split(",")).join(", ")} (holder checks used up)`);
+			break;
+		}
 		searched.push(...priorities.split(","));
 		const pages = await each(active, 4, async b => {
 			try { return await tier(b, priorities, notes); }
@@ -205,7 +216,8 @@ export async function next(workspaces: NextWorkspace[], limit: number, now: () =
 		const needed = [...new Set(candidates.filter(t => !t.unknown && !t.reason).flatMap(t => t.boards))].filter(b => !b.branches);
 		const branches = each(needed, 4, async b => {
 			try {
-				const heads = await remoteBranches(b.ttt, b.top);
+				const read = await each(b.tops, 2, top => remoteBranches(b.ttt, top));
+				const heads = read.some(Boolean) ? read.flatMap(r => r ?? []) : undefined;
 				if (!heads) notes.add(`Branches: no remote (${repo(b)})`);
 				b.branches = heads ?? [];
 			} catch (error) { b.failed = true; failed(b, "git", error); }
@@ -221,7 +233,7 @@ export async function next(workspaces: NextWorkspace[], limit: number, now: () =
 			const check = async (t: Candidate) => {
 				if (t.reason || t.unknown || t.boards.some(b => b.failed)) return;
 				// The first batch overlaps git. Later batches can skip tickets the refs already rule out.
-				t.reason = branchFor(t, t.id);
+				t.reason = branchFor(t, t.id, boards);
 				if (t.reason) return;
 				try {
 					const answer = await lookup.check(t, t.id);
@@ -236,7 +248,7 @@ export async function next(workspaces: NextWorkspace[], limit: number, now: () =
 			for (const t of batch) {
 				if (t.boards.some(b => b.failed)) t.unknown = "source not known";
 				if (t.unknown) { unknown.push(`${t.id}${label(t)} ${t.unknown}`); continue; }
-				const reason = t.reason ?? branchFor(t, t.id);
+				const reason = t.reason ?? branchFor(t, t.id, boards);
 				if (reason) left.push(`${t.id}${label(t)} ${reason}`);
 				else free.push(t);
 			}
@@ -252,7 +264,7 @@ export async function next(workspaces: NextWorkspace[], limit: number, now: () =
 			if (!deadline.aborted || signal?.aborted) throw error;
 			answer = { unknown: "sb owner timed out" };
 		}
-		t.context = [`part of ${t.parent}`, answer.held ?? answer.unknown, branchFor(t, t.parent)].filter(Boolean).join("; ");
+		t.context = [`part of ${t.parent}`, answer.held ?? answer.unknown, branchFor(t, t.parent, boards)].filter(Boolean).join("; ");
 	});
 	signal?.throwIfAborted();
 	for (const t of assignedRows) {

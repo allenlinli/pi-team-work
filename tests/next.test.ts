@@ -244,7 +244,100 @@ test("a local board outside git or with no configured remote is known, not a git
 	}
 });
 
-test("the workspace ancestor, not a nested git checkout, sets the branch scope", async () => {
+test("TN2-F001: check the session's origin even when the workspace above it has no remote", async () => {
+	const w = board(), app = join(w.cwd, "app");
+	mkdirSync(app);
+	runGit(app, ["init", "-q"]);
+	w.list([ticket(5)], "urgent,high", app);
+	w.hooks.intercept = (bin, a) => {
+		if (bin !== "git") return;
+		if (a.includes("config") && !a[1]!.endsWith("/app")) return Promise.resolve({ ...down, stderr: "" });
+		if (a.includes("ls-remote")) return Promise.resolve(ok(`${"b".repeat(40)}\trefs/heads/feat/mp-5-page\n`));
+	};
+	const { text } = await w.pi.call({ action: "next" }, { cwd: app });
+	assert.deepEqual(offered(text), []);
+	assert.match(text, /MP-5 branch feat\/mp-5-page/);
+	assert.doesNotMatch(text, /Branches: no remote/);
+});
+
+test("TN2-F002: one source id across team names and a branch in another Linear team", async () => {
+	for (const shared of [true, false]) {
+		const w = board();
+		const issue = ticket(5, { sourceId: "uuid-5" });
+		w.list([issue]);
+		w.list([shared ? issue : ticket(6)], "urgent,high", w.other);
+		w.hooks.intercept = (bin, a, run) => {
+			if (run.cwd !== w.other) return;
+			if (a[1] === "show") return Promise.resolve(json("config show", { team: "renamed", currentUser: "me" }));
+			if (bin === "git" && a.includes("ls-remote")) return Promise.resolve(ok(`${"b".repeat(40)}\trefs/heads/feat/mp-5-page\n`));
+		};
+		const { text } = await w.call(2, [".", w.other]);
+		assert.deepEqual(offered(text), shared ? [] : ["MP-6"]);
+		assert.equal(text.match(/^MP-5 .*branch feat\/mp-5-page/gm)?.length, 1);
+		assert.match(text, shared ? /0 free of 1/ : /1 free of 2/);
+	}
+});
+
+test("TN2-F003: the last holder check ends a tier exactly, leaving lower priorities unread", async () => {
+	const w = board();
+	const held = Array.from({ length: 60 }, (_, i) => ticket(i + 20));
+	w.list(held);
+	for (const t of held) w.held.set(t.id, { owners: [main()] });
+	w.list([ticket(99, { priority: 3 })], "medium");
+	const { text } = await w.call();
+	assert.equal(w.owners.length, 60);
+	assert.equal(w.shows.length, 1);
+	assert.match(text, /0 free \(incomplete\)/);
+	assert.match(text, /Not searched: medium, low, none \(holder checks used up\)/);
+});
+
+test("TN2-F004 s3: an unread configuration blocks the other repository of the same tracker", async () => {
+	const w = board();
+	w.list([ticket(1)]);
+	w.hooks.intercept = (_, a, run) => a[1] === "show" && run.cwd === w.other ? Promise.resolve(down) : undefined;
+	const { text } = await w.call(1, [".", w.other]);
+	assert.deepEqual(offered(text), []);
+	assert.deepEqual(w.shows, []);
+	assert.match(text, /other: ttt config.*not known/);
+});
+
+test("TN2-F004 s4: an unknown second account does not make its ticket someone else's", async () => {
+	const w = board({ config: { currentUser: ["me", "gone"] } });
+	w.list([ticket(1, { assignee: "gone@example.org" })]);
+	const { text } = await w.call(1);
+	assert.deepEqual(offered(text), []);
+	assert.match(text, /MP-1 current user not known/);
+	assert.doesNotMatch(text, /assigned to others/);
+});
+
+test("TN2-F004 s5: upstream is the only remote and has the ticket's branch", async () => {
+	const w = board();
+	w.list([ticket(12)]);
+	w.hooks.intercept = (bin, a) => bin === "git" && a.includes("config") ? Promise.resolve(ok("remote.upstream.url\nhttps://git.example.org/o/app.git\0")) : undefined;
+	const { text } = await w.call(1);
+	assert.deepEqual(offered(text), []);
+	assert.match(text, /MP-12 branch ci\/mp-12-page/);
+	assert.ok(w.git.some(a => a.includes("ls-remote") && a.includes("upstream")));
+});
+
+test("TN2-F004 s6: a failed git config is not the absence of remotes", async () => {
+	const w = board();
+	w.list([ticket(1)]);
+	w.hooks.intercept = (bin, a) => bin === "git" && a.includes("config") ? Promise.resolve({ ...down, code: 128, stderr: "fatal: bad config" }) : undefined;
+	const { text } = await w.call(1);
+	assert.deepEqual(offered(text), []);
+	assert.match(text, /git could not list remotes.*not known/);
+	assert.doesNotMatch(text, /Branches: no remote/);
+});
+
+test("TN2-F005: name the healthy repository skipped because its tracker's other config failed", async () => {
+	const w = board();
+	w.hooks.intercept = (_, a, run) => a[1] === "show" && run.cwd === w.other ? Promise.resolve(down) : undefined;
+	const { text } = await w.call(1, [".", w.other]);
+	assert.match(text, /^repo: .*not searched.*linear.*config.*not known/m);
+});
+
+test("the ancestor workspace's branch still counts from a nested git checkout", async () => {
 	const w = board();
 	const app = join(w.cwd, "apps/app");
 	mkdirSync(app, { recursive: true });

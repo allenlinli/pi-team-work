@@ -65,7 +65,8 @@ Only your tickets and unassigned ones qualify.
 On Trello, `next` asks for unassigned cards only because the list does not identify card members.
 The reply counts other people's tickets and explains nearby exclusions: open children, blockers, a matching remote branch in the workspace or a submodule, or a holder or pending list in pi-straw-boss on this computer.
 A child stays eligible if someone holds its parent; the reply names the parent and any holder it finds.
-`next` reads branch names without fetching and reports a missing remote separately from a failed lookup.
+`next` checks branch names on all configured remotes without fetching and reports a missing remote separately from a failed lookup.
+On GitHub, a branch without the full ticket ID must have a path segment starting with the issue number and a hyphen, as in `42-fix`; `fix/42`, `issue-43` and `gh-45-x` do not match.
 It names missing dependency fields and leaves out local tickets with unknown dependencies.
 It also leaves out tickets affected by failed checks or incomplete lists.
 Without pi-straw-boss, the reply lists candidates but marks holders as unknown.

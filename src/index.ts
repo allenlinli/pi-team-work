@@ -202,7 +202,9 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 							signal?.throwIfAborted();
 							if (deadline.aborted) throw new TeamWorkRefusal(`next: git timed out after 10 s in ${cwd}; branches not known.`);
 							if (repo.mismatch) throw new TeamWorkRefusal(`next: git reports a different checkout for ${cwd}; branches unknown.`);
-							return { ttt, top: repo.checkout, source: caps.workspace!.source, project: caps.workspace?.project, sb: sbOf(pi, ttt) };
+							const own = ws ? await resolveProject(cwd, stop) : repo;
+							if (own.mismatch) throw new TeamWorkRefusal(`next: git reports a different checkout for ${cwd}; branches unknown.`);
+							return { ttt, top: repo.checkout, tops: [...new Set([repo, own].map(p => p.checkout))], source: caps.workspace!.source, project: caps.workspace?.project, sb: sbOf(pi, ttt) };
 						}));
 						result = await next(workspaces, params.limit ?? 10, clock.now, deadline, signal);
 						break;
