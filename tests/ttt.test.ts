@@ -64,6 +64,15 @@ test("neither a failed git command nor a parsed remote shows the credential of a
 	assert.equal(outputOf({ code: 128, stdout: "", stderr }), "fatal: could not read Password for 'https://gitlab.com': terminal prompts disabled\nssh://host/x");
 	const mail = "assign bob@example.com, see https://example.com/@bob";
 	assert.equal(outputOf({ code: 1, stdout: "", stderr: mail }), mail);
+	for (const url of [
+		"https://oauth2:FAKE-TOKEN%40gitlab.com/o/r.git", "https://u:a/FAKE-TOKEN@gitlab.com/o/r.git", "https://u:1/FAKE-TOKEN@gitlab.com/o/r.git", "https://FAKE-TOKEN/@gitlab.com/o/r.git",
+		"https://gitlab.com/o/r.git?private_token=FAKE-TOKEN", "https://u:p@FAKE-TOKEN%40gitlab.com/o/r.git?private_token=FAKE-TOKEN",
+	]) {
+		for (const quote of ["'", '"', ""]) {
+			const shown = outputOf({ code: 128, stdout: "", stderr: `fatal: unable to access ${quote}${url}${quote} : ask me@example.com` });
+			assert.equal(shown, `fatal: unable to access ${quote}https://gitlab.com/o/r.git${quote} : ask me@example.com`);
+		}
+	}
 	for (const url of ["https://wei:p@FAKE-TOKEN@github.com/acme/app.git", "https://FAKE-TOKEN@github.com/acme/app", "ssh://git:FAKE-TOKEN@github.com:22/acme/app.git"]) {
 		assert.deepEqual(parseRemote(url), { host: "github.com", path: "acme/app" }, url);
 	}

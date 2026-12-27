@@ -80,12 +80,16 @@ export interface Capabilities {
 	workspace: Workspace | null;
 }
 
+/** All of a URL up to its last "@", written as %40 or not, and its query: a remote's URL may hold a token in either. */
+const bareUrl = (_url: string, scheme: string, rest: string) =>
+	// "https://example.com/@bob" names a page: one "@", at the start of a path segment, and no host after it.
+	scheme + (/^[\w-]+(?:\.[\w-]+)+(?::\d+)?\/(?:[^@%?#]*\/)?@[\w-]+(?:\/[^@%]*)?$/.test(rest) ? rest : rest.replace(/^.*(?:@|%40)/i, "")).replace(/[?#].*$/, "");
+
 /** The output of a failed run, for a refusal: stderr first, stdout when stderr is empty. */
 export function outputOf(result: RunResult): string {
 	const text = (result.stderr.trim() || result.stdout.trim())
 		.replace(/^Error:\s*/, "")
-		// git repeats a remote's URL, and its user may be a token.
-		.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, "$1");
+		.replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^\s'"`]*)/gi, bareUrl);
 	return text || `exit ${result.code}`;
 }
 
