@@ -24,8 +24,8 @@ const lettersAndDigits = (value: string) => /[A-Za-z]/.test(value) && /\d/.test(
 /** The right side of `NAME=…` that is a value, not a name, a path, a date or code. */
 const isAssigned = (value: string) => lettersAndDigits(value) && !/^(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$|\/|\d{4}-\d\d-\d\d|[A-Za-z_$][\w$]*[.([])/.test(value);
 
-/** The same for a name in any case, where prose and code are more common: no path, URL, date, code or constant. */
-const isSetting = (value: string) => lettersAndDigits(value) && !/^[<$%{[(*.…/]|[.([{]|^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$|^\d{4}-|^[a-z]+:\/\//.test(value);
+/** The same for a name in any case, where prose and code are more common: no path, URL, date, code, constant or ticket ID. */
+const isSetting = (value: string) => lettersAndDigits(value) && !/^[<$%{[(*.…/]|^~\/|^[A-Z][A-Z0-9]{0,9}-\d{1,7}$|[.([{]|^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$|^\d{4}-|^[a-z]+:\/\//.test(value);
 
 const SECRET_WORD = "(?:SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|PWD|(?:API|SECRET|ACCESS|PRIVATE|SIGNING|ENCRYPTION|MASTER)_?KEY)";
 
@@ -48,7 +48,7 @@ const RULES: readonly Rule[] = [
 	{ name: "Authorization header", shape: /\bAuthorization["'`]?\s{0,5}[:=]\s{0,5}["'`]?(?:Bearer|Basic|token)\s{1,5}([\w.~+/=-]{16,})/gi, real: lettersAndDigits },
 	{ name: "bearer token", shape: /\bBearer\s{1,5}([\w.~+/=-]{20,})/gi, real: lettersAndDigits },
 	{ name: "assignment to a secret's name", shape: new RegExp(`(?<![A-Z0-9_])(?:[A-Z0-9]{1,40}_){0,8}[A-Z0-9]{0,40}${SECRET_WORD}(?:\\s{0,3}=\\s{0,3}["'\`]?(?=\\S{8})|\\s{0,3}:\\s{1,3}["'\`]?(?=\\S{16}))([^\\s"'\`,;)]{8,})`, "g"), real: isAssigned },
-	{ name: "value of a secret's name", shape: /(?<![A-Za-z0-9])(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|密碼|密码)["'`]?\s{0,3}[:=：]\s{0,3}["'`]?([^\s"'`,;)]{8,})/gi, real: isSetting },
+	{ name: "value of a secret's name", shape: /(?<![A-Za-z0-9])(?:password|passwd|pwd|passphrase|secret|token|api[ _-]?key|access[ _-]?key|密碼|密码)["'`]?\s{0,3}[:=：]\s{0,3}["'`]?([^\s"'`,;)]{8,})/gi, real: isSetting },
 ];
 
 const SECRET_NAME = /(?:^|_)(?:TOKEN|SECRET|CREDENTIALS?|KEY|APIKEY|PWD)(?:_|$)|PASSWORD|PASSWD|PASSPHRASE/i;

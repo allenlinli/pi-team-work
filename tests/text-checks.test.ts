@@ -132,6 +132,7 @@ test("a secret under a lower-case or header name is refused (R2-F003)", async ()
 	for (const secret of [
 		"password: Hunter2-Hunter2", "密碼:Hunter2-Hunter2", "密碼：Hunter2-Hunter2", `api_key = ${hex(32)}`, `"client_secret": "${hex(32)}"`,
 		`aws_secret_access_key = ${r(40)}`, `X-Api-Key: ${hex(32)}`, "db_password=hunter2hunter2", `apiKey: '${hex(32)}'`, `TOKEN=${hex(40)}`,
+		`API key: ${hex(32)}`, `access key = ${r(20)}`, `Access Key: "${r(40)}"`, "password: ~Hunter2-Hunter2", "token: MP-12345-Hunter2",
 	]) {
 		const message = await refusal(`Setup:\n${secret}\nthen run it`);
 		assert.match(message ?? "", /looks like a secret \(rule: /, secret);
@@ -141,6 +142,7 @@ test("a secret under a lower-case or header name is refused (R2-F003)", async ()
 		"password: at least 12 characters", "token: string", "The password: field is required", "secret: see 1password-vault", "token: abc123",
 		"password: process.env.DB_PASSWORD2", "token=${CI_TOKEN_2}", "token: <your-token-1>", "secret: /run/secrets/db1", "token: https://docs.example/v2", "access_key: AWS_ACCESS_KEY_2",
 		"max_tokens: 4096tokens", "token: 2026-12-28T10:00", "tokenizer: cl100k_base",
+		"token: MP-12345", "secret: SKALD-42001, as agreed", "password: ~/.config/app/db1", "api key: ~/keys/linear2", "access key: rotate every 90 days",
 	]) assert.equal(await refusal(text), undefined, text);
 });
 
