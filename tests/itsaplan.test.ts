@@ -7,6 +7,7 @@ import { encode } from "@toon-format/toon";
 import { readDecision, writeDecision } from "../src/decisions.ts";
 import { createTeamWork } from "../src/index.ts";
 import { SECTION } from "../src/prompt.ts";
+import { givenBack, userClaim, userRecord, world } from "./claims-world.ts";
 import { capsToon, fakeTtt, gitRepo, loadPi, type Rule, routingRunner, showToon } from "./helpers.ts";
 
 // It's a Plan (ttt's `itsaplan` source): one project of an instance, reached with an API key that
@@ -123,6 +124,7 @@ test("setup of itsaplan refuses what ttt would, before anything runs", async () 
 		[{ baseUrl: CRED_URL, project: REF }, /credentials, query, or fragment/],
 		[{ baseUrl: `${BASE_URL}?preview=yes`, project: REF }, /credentials, query, or fragment/],
 		[{ baseUrl: "not a url", project: REF }, /not a URL/],
+		[{ baseUrl: "https://plan.example.com/proxy//api", project: REF }, /empty path segment/],
 		[{ baseUrl: BASE_URL, project: "MKT" }, /<team>\.<KEY>/],
 		[{ baseUrl: BASE_URL, project: REF, webUrl: "javascript:alert(1)" }, /webUrl/],
 		[{ baseUrl: BASE_URL, project: REF, labels: { inProgress: { name: "x" } } }, /labels and createLabels are for GitHub and GitLab, not itsaplan/],
@@ -266,4 +268,39 @@ test("start falls back to the workspace's itsaplan source when the ticket carrie
 	const fake = fakeTtt([plansCaps(), { match: ["show"], stdout: showToon({ id: "MKT-7" }) }, { match: ["claim"], stdout: "Claimed MKT-7\n" }]);
 	const { details } = await loadPi(fake.env).call({ action: "start", ticket: "7" });
 	assert.deepEqual((details.todoSeed as { metadata: unknown }).metadata, { ticket: "MKT-7", ticketSource: "itsaplan" });
+});
+
+// ---- release: ttt names an It's a Plan assignee by email, so only the email tells whose ticket it is
+
+function releaseWorld(assignee: string, me: Record<string, string>) {
+	const w = world({
+		source: "itsaplan",
+		tickets: [{ id: "MP-1", status: "In Progress", assignees: [assignee] }],
+		sb: { owners: { "MP-1": { owners: [userClaim(), { kind: "pool", relation: "open", match: "ticket", item: "p_givenback22", evidence: [] }] } }, items: [givenBack("MP-1", 1.5), userRecord("MP-1")] },
+	});
+	writeFileSync(join(w.repo.work, ".ttt", "config.toon"), encode({ source: PLAN_SOURCE, teams: { mp: { id: REF } }, users: { me: { id: "u-1", ...me } } }));
+	return w;
+}
+
+test("release takes the current user's own itsaplan ticket by email", async () => {
+	const w = releaseWorld("alice@example.com", { email: "Alice@example.com", displayName: "Alice" });
+	const { details } = await w.call({ action: "release", ticket: "MP-1" });
+	assert.equal(details.released, true);
+});
+
+test("release leaves another member's itsaplan ticket, though a name of the current user equals that member's email", async () => {
+	for (const field of ["displayName", "login"]) {
+		const w = releaseWorld("bob@example.com", { email: "alice@example.com", displayName: "Alice", [field]: "bob@example.com" });
+		const { text, details } = await w.call({ action: "release", ticket: "MP-1" });
+		assert.equal(details.released, false, field);
+		assert.match(text, /assigned to bob@example\.com, not to the current user alone/);
+		assert.deepEqual(w.writes(), []);
+	}
+});
+
+test("release leaves an itsaplan ticket when the current user has no email in ttt's config", async () => {
+	const w = releaseWorld("alice", { displayName: "alice" });
+	const { details } = await w.call({ action: "release", ticket: "MP-1" });
+	assert.equal(details.released, false);
+	assert.deepEqual(w.writes(), []);
 });

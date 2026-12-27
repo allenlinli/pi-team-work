@@ -19,5 +19,7 @@ export function itsaplanUrl(field: "baseUrl" | "webUrl", raw: string): string {
 	if (url.username || url.password || url.search || url.hash) {
 		throw new TeamWorkRefusal(`setup: ${field} takes no credentials, query, or fragment; nothing ran.`);
 	}
-	return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+	const path = url.pathname.replace(/\/+$/, "");
+	if (path.includes("//")) throw new TeamWorkRefusal(`setup: ${field} has an empty path segment (//); nothing ran.`);
+	return `${url.origin}${path}`;
 }
