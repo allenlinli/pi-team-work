@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-pi-team-work 為 [pi](https://pi.dev) 提供 `team_work` 工具，透過 [ttt（team-toon-tack）](https://github.com/wayne930242/team-toon-tack) 處理 GitHub、GitLab、Linear、Trello 和本機看板的任務。交接留言記在任務上，包含分支、提交、驗證結果和下一步，讓另一個工作階段能從儲存庫的副本接手。
+pi-team-work 為 [pi](https://pi.dev) 提供 `team_work` 工具，透過 [ttt（team-toon-tack）](https://github.com/wayne930242/team-toon-tack) 處理 GitHub、GitLab、Linear、Trello 和本機看板的任務，日常的建立、搜尋、留言、修改和結案都包含在內。交接留言記在任務上，包含分支、提交、驗證結果和下一步，讓另一個工作階段能從儲存庫的副本接手。
 
 ## 安裝
 
@@ -21,6 +21,11 @@ pi install npm:pi-team-work
 - `decline`：記錄這個專案不需要追蹤任務，保留既有工作區。
 - `forget`：清除已儲存的追蹤決定，不更動工作區。
 - `labels`：列出、新增、編輯或綁定工作區的 GitHub 或 GitLab 標籤。
+- `create`：建立任務，沒有指定時指派給你自己。回覆會附上建立待辦項目所需的資料；若傳入現有待辦的 ID，則會把任務連到那個待辦。
+- `comment`：用 `body` 或 `bodyFile` 張貼留言，例如進度說明。
+- `edit`：修改任務的標題、描述、標籤或優先序。
+- `show`：閱讀單張任務全文，附上最新交接和留言摘要。
+- `list`：搜尋任務，可依狀態、標籤、指派對象和優先序篩選，也查得到已結束的任務。
 - `next`：找出可以動工的 Todo 任務，不認領。
 - `start`：動工時才認領任務，可納入工單。回覆會列出認領前的狀態、已知的優先序、警告、最新交接、留言索引和建立待辦項目所需的資料。標題和網址只列在待辦資料裡。
 - `handoff`：預覽已核對驗證資料的交接留言，確認後才張貼。
@@ -30,7 +35,9 @@ pi install npm:pi-team-work
 - `attachments`：將任務內文和所有留言的附件下載到本機 pi 代理目錄，不更動任務。
 - `claims`：列出你名下停滯的任務，不更動任何一張。詳見[停滯的任務](#停滯的任務)。
 - `release`：任務的工作已經交回、又放了一天沒人接手時，把它從 In Progress 移回 Todo。
-- `close`：結束獨立任務；若任務屬於工單，合併後由負責寫入該工單的工作副本結單。
+- `close`：結束一張或多張獨立任務；若任務屬於工單，合併後由負責寫入該工單的工作副本結單。
+
+範例見[日常操作](#日常操作)。
 
 把 `setup` 和 `labels` 的欄位放在 `options` 裡，例如 `{"action":"setup","options":{"source":"local","team":"APP"}}` 或 `{"action":"labels","options":{"op":"list"}}`。
 完整欄位見 [team-work 技能](skills/team-work/SKILL.md#setting-a-project-up)。
@@ -41,14 +48,36 @@ ttt 回傳 `reclaimed: true`，表示這張任務原本就在你名下，狀態�
 
 `start` 和 `pickup` 會列出最近十則留言，每則附上 ID、作者、時間、字數和首行預覽。
 動手前，先讀完最新一次交接後的留言；更早的留言若看來與任務有關，也要打開全文。
-用 `team_work action=comments ticket=SKALD-42` 可讀取最新留言（預設為 `comment=last`），指定 `comment=<id>` 則可讀取該則全文。
+用 `team_work action=comments ticket=SKALD-42` 可讀取最新留言（預設為 `commentId=last`），指定 `commentId=<id>` 則可讀取該則全文。
 留言旁的迴紋針數字是附件數量。若 ttt 提供 `attachments` 功能，讀取全文時也會下載附件並列出本機路徑；只要文字可傳入 `download=false`。
 舊版 ttt 不下載檔案，工具會改列文字中的網址。
 往前翻頁時，將這一頁最舊的留言 ID 填入 `list=true before=<id>`；每頁預設十則，可用 `limit` 調整。
 
 任務留言提到人時，請用對方在看板上的顯示名稱；GitHub 和 GitLab 則用登入名稱。
 工作區設有單一使用者且能查到名稱時，`start` 和 `pickup` 會在 `currentUserDisplayName` 回傳這個名稱。
-`handoff`、`declare` 和 `close` 的留言若出現「老闆」或「the boss」，工具會拒絕執行，不會預覽或張貼。
+要張貼的文字若出現「老闆」或「the boss」，工具會拒絕執行，不會預覽或張貼。文字中若有私鑰、常見格式的權杖，或名稱像權杖、金鑰、密碼的環境變數值，也一樣會拒絕。
+
+## 日常操作
+
+```json
+{"action":"create","title":"擲骰漏算修正值","body":"重現步驟：…","label":"bug","todo":12}
+{"action":"comment","ticket":"SKALD-42","body":"解析器完成，接著做介面。"}
+{"action":"list","query":"地圖標記","status":"Closed","limit":20}
+{"action":"close","tickets":[
+  {"ticket":"MP-1","commit":"abc1234","repo":"apps/web","message":"修正總額計算。"},
+  {"ticket":"MP-2","commit":"def5678","repo":"apps/api","messageFile":"notes/mp-2.md"}]}
+```
+
+在工作區設定的專案裡，這些操作不會跳出確認視窗，沒有介面時也能執行。
+只有兩種情況仍會先問你：工作區沒有同步過的 Trello 卡片，因為它可能屬於別的看板；以及你還沒完成個人設定的專案副本。
+GitHub 和 GitLab 的工作區只能寫入一個儲存庫，其他儲存庫的任務會遭拒。
+
+- `create`：`assignee` 填 ttt 設定裡的使用者代號，或填 `none` 表示不指派。傳入 `todo` 時，回覆會附上把待辦連到任務的指令。
+- `edit`：`label` 會取代所有標籤；只要有一個標籤不存在，就不會修改。
+- `list`：沒有 `query` 時列出你尚未結束的任務；`assignee: "any"` 列出所有人的，`status` 可查已結束的。有 `query` 時會搜尋所有人、所有狀態的任務。文字搜尋支援 Linear、GitHub 和 GitLab。預設列出 20 張。
+- `close` 搭配 `tickets`：每張任務各有自己的說明，也可以附上自己的提交和該提交所在的工作目錄，沒有人認領過的任務也能結案。一張失敗不影響其他張，回覆會先列出失敗的任務。未結束的工單裡的任務會遭拒，請單獨用 `mergedSha` 結案。
+
+`list`、搭配 `tickets` 的 `close` 和標籤修改需要 ttt 4.4.0 以上版本（`ttt capabilities --toon` 會列出 `source-search`、`done-list` 和 `strict-labels`）；`create`、`comment` 和其他修改需要 3.22.0。版本太舊時，工具會拒絕並寫出需要的版本。
 
 ## 找下一張任務
 
@@ -131,4 +160,4 @@ ttt 提供 `work-store` 功能時，`start`、`pickup` 和 `claims` 每天會替
 
 ## 安全
 
-執行設定、張貼交接留言或風險申報，以及變更標籤前，都會先請你確認。`release` 不需確認，它只在上述條件成立時改一個狀態。權杖值不會顯示；`tokenEnv` 只接受環境變數名稱。對任務追蹤來源的寫入一律透過 ttt；其他外部指令只查詢 Git、追蹤來源、pi-straw-boss 或程式碼託管平台，例如 `pickup`、`claims` 和 `release` 會擷取任務的遠端分支。
+執行設定、張貼交接留言或風險申報，以及變更標籤前，都會先請你確認。在自己的專案裡建立、修改、結束任務和留言不需確認，例外情況見[日常操作](#日常操作)。`release` 也不需確認，它只在上述條件成立時改一個狀態。權杖值不會顯示；`tokenEnv` 只接受環境變數名稱。對任務追蹤來源的寫入一律透過 ttt；其他外部指令只查詢 Git、追蹤來源、pi-straw-boss 或程式碼託管平台，例如 `pickup`、`claims` 和 `release` 會擷取任務的遠端分支。

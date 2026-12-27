@@ -1,0 +1,61 @@
+/** list: tickets at the source by text and filters, one line each. Read-only. */
+
+import { oneLine, text as nonempty } from "../around.ts";
+import { dataOf, isRecord, TeamWorkRefusal, type Ttt } from "../ttt.ts";
+import type { ActionResult } from "./types.ts";
+
+export interface ListParams {
+	query?: string;
+	status?: string;
+	label?: string;
+	assignee?: string;
+	priority?: number;
+	limit?: number;
+}
+
+const DEFAULT_LIMIT = 20;
+const words = (value: unknown) => (Array.isArray(value) ? value.map((v) => oneLine(v, 60)).filter(Boolean) : []);
+
+function row(t: Record<string, unknown>) {
+	const assignees = words(t.assignees);
+	const one = oneLine(t.assignee, 60);
+	return {
+		id: String(t.id ?? ""), title: oneLine(t.title, 120), status: oneLine(t.status, 40), assignees: assignees.length ? assignees : one ? [one] : [],
+		labels: words(t.labels), ...(typeof t.priority === "number" && t.priority > 0 ? { priority: t.priority } : {}), ...(nonempty(t.url) ? { url: String(t.url) } : {}),
+	};
+}
+
+export async function list(ttt: Ttt, p: ListParams): Promise<ActionResult> {
+	// ttt show takes its filters as separate arguments, so a value may not look like a flag.
+	const filter = (name: "query" | "status" | "label" | "assignee", flag: string) => {
+		const value = p[name]?.trim();
+		if (!value) return [];
+		if (value.startsWith("-")) throw new TeamWorkRefusal(`list: ${name} must not start with "-".`);
+		return [flag, value];
+	};
+	const limit = p.limit ?? DEFAULT_LIMIT;
+	if (!Number.isSafeInteger(limit) || limit < 1) throw new TeamWorkRefusal("list: limit must be a positive integer.");
+	const args = [
+		"show", "--remote", "--any-cycle", "--limit", String(limit),
+		...filter("query", "--query"), ...filter("status", "--status"), ...filter("label", "--label"), ...filter("assignee", "--user"),
+		...(p.priority !== undefined ? ["--priority", String(p.priority)] : []),
+	];
+	const data = await dataOf(ttt, args, "show");
+	if (!Array.isArray(data.tickets)) throw new TeamWorkRefusal("ttt show returned no list this package can read.");
+	const tickets = data.tickets.filter(isRecord).map(row);
+	// ttt's own defaults: a text search looks at everyone's tickets, any other list at yours, in the statuses it syncs.
+	const scope = [
+		p.assignee?.trim() ? `assignee ${p.assignee.trim()}` : p.query?.trim() ? "anyone's" : "assigned to you (assignee: any for everyone's)",
+		...(p.status?.trim() || p.query?.trim() ? [] : ["open work only (pass status for closed ones)"]),
+	].join("; ");
+	const notes = Array.isArray(data.unmatched) ? data.unmatched.map((n) => oneLine(n, 1000)).filter(Boolean) : [];
+	return {
+		text: [
+			`${tickets.length ? `${tickets.length} ticket${tickets.length === 1 ? "" : "s"}` : "No tickets"}, ${scope}.`,
+			...tickets.map((t) => [t.id, t.status, ...("priority" in t ? [`P${t.priority}`] : []), t.assignees.join(", ") || "nobody", t.title, ...(t.labels.length ? [t.labels.join(", ")] : [])].join(" | ")),
+			...notes,
+			...(data.truncated === true ? ["More tickets match: raise limit or narrow the filters."] : []),
+		].join("\n"),
+		details: { action: "list", tickets, truncated: data.truncated === true, ...(notes.length ? { unmatched: notes } : {}) },
+	};
+}

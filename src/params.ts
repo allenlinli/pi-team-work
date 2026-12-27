@@ -7,14 +7,15 @@ import { record } from "./around.ts";
 import { TeamWorkRefusal } from "./ttt.ts";
 
 export const TICKET_ACTIONS = ["start", "handoff", "declare", "pickup", "comments", "attachments", "release", "close"] as const;
+export const EVERYDAY_ACTIONS = ["create", "comment", "edit", "show", "list"] as const;
 export const PROJECT_ACTIONS = ["setup", "decline", "forget", "labels", "claims", "next"] as const;
 export const SOURCES = ["github", "gitlab", "linear", "trello", "local"] as const;
 export const LABEL_OPS = ["list", "create", "edit", "bind"] as const;
 export const BIND_ROLES = ["in-progress", "in-review", "canceled"] as const;
 
 const TestRun = Type.Object({
-	command: Type.String({ description: "The command as it ran, with its filter." }),
-	sha: Type.String({ description: "The commit it ran on: the head or an ancestor." }),
+	command: Type.String({ description: "As it ran, with its filter." }),
+	sha: Type.String({ description: "The commit it ran on." }),
 	result: StringEnum(["pass", "fail"] as const),
 });
 
@@ -24,34 +25,49 @@ const SetupLabel = Type.Object({
 	description: Type.Optional(Type.String({ description: "A new label's description." })),
 }, { additionalProperties: false });
 
+const CloseTicket = Type.Object({
+	ticket: Type.String(),
+	commit: Type.Optional(Type.String({ description: "Its own commit, not the train's merge." })),
+	repo: Type.Optional(Type.String({ description: "Checkout holding commit, e.g. apps/web." })),
+	message: Type.Optional(Type.String()),
+	messageFile: Type.Optional(Type.String()),
+});
+
 export const Params = Type.Object({
-	action: StringEnum([...TICKET_ACTIONS, ...PROJECT_ACTIONS]),
-	options: Type.Optional(Type.Object({}, { additionalProperties: true, description: "setup or labels fields; see the team-work skill. Never pass token values." })),
-	repos: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1, description: "next: ttt workspace folders (default: here)." })),
-	ticket: Type.Optional(Type.String({ description: "The ticket for a ticket action: KEY-42, 42, owner/repo#42, or its issue URL." })),
-	download: Type.Optional(Type.Boolean({ description: "comments full text: download attachments to the local agent directory (default true); false reads only text." })),
-	comment: Type.Optional(Type.String({ description: "comments: read the full body by comment id, or last (default) for the newest." })),
-	list: Type.Optional(Type.Boolean({ description: "comments: return an index page instead of a full comment." })),
-	before: Type.Optional(Type.String({ description: "comments with list: true: start after this comment id, going from newest to oldest." })),
-	limit: Type.Optional(Type.Integer({ minimum: 1, description: "next tickets or comments list previews (default 10)." })),
-	order: Type.Optional(
-		Type.String({ description: "start: `auto` or a work order id to claim into. handoff: a local work order that holds the ticket." }),
-	),
+	action: StringEnum([...EVERYDAY_ACTIONS, ...TICKET_ACTIONS, ...PROJECT_ACTIONS]),
+	ticket: Type.Optional(Type.String({ description: "KEY-42, 42, owner/repo#42 or URL." })),
+	title: Type.Optional(Type.String({ description: "create, edit." })),
+	body: Type.Optional(Type.String({ description: "comment: what to post. create, edit: the description." })),
+	bodyFile: Type.Optional(Type.String({ description: "A file instead of body." })),
+	label: Type.Optional(Type.String({ description: "create, edit (replaces all), list: names, comma-separated." })),
+	priority: Type.Optional(Type.Integer({ minimum: 0, maximum: 4, description: "create, edit, list: 1 urgent to 4 low, 0 none." })),
+	status: Type.Optional(Type.String({ description: "create: one status. list: names, comma-separated." })),
+	assignee: Type.Optional(Type.String({ description: "create: a ttt user key or none (default you). list: a name, any or unassigned." })),
+	parent: Type.Optional(Type.String({ description: "create: a ticket." })),
+	todo: Type.Optional(Type.Integer({ description: "create: your todo's id, to link." })),
+	query: Type.Optional(Type.String({ description: "list: search text." })),
+	tickets: Type.Optional(Type.Array(CloseTicket, { minItems: 1, description: "close: several, each with its message or messageFile." })),
+	message: Type.Optional(Type.String({ description: "close with ticket: the completion comment." })),
+	mergedSha: Type.Optional(Type.String({ description: "close with ticket: the merge commit; required in a work order." })),
+	limit: Type.Optional(Type.Integer({ minimum: 1, description: "next, comments (default 10), list (20)." })),
+	repos: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1, description: "next: workspace folders (default: here)." })),
+	commentId: Type.Optional(Type.String({ description: "comments: the one to read; default last." })),
+	list: Type.Optional(Type.Boolean({ description: "comments: previews instead of one in full." })),
+	before: Type.Optional(Type.String({ description: "comments with list: start after this id, newest first." })),
+	download: Type.Optional(Type.Boolean({ description: "comments: false skips attachments." })),
+	order: Type.Optional(Type.String({ description: "start: `auto` or a work order to join. handoff: the one holding the ticket." })),
 	project: Type.Optional(Type.String({ description: "start: the project for order `auto`." })),
-	branch: Type.Optional(Type.String({ description: "handoff: the work branch, pushed to origin." })),
+	branch: Type.Optional(Type.String({ description: "handoff: the branch, pushed to origin." })),
 	head: Type.Optional(Type.String({ description: "handoff: the sha origin/<branch> holds." })),
-	risk: Type.Optional(Type.String({ description: "handoff (optional), declare (required): worker's risk at the final head: <light|medium|heavy> @ <sha40> | scope: <who and what changes, up to 160 characters> | signals: <1–6 items, up to 80 characters each, separated by ; >." })),
+	risk: Type.Optional(Type.String({ description: "declare, handoff: <light|medium|heavy> @ <sha40> | scope: <who and what changes, up to 160 characters> | signals: <1–6, up to 80 characters each, separated by ; >." })),
 	next: Type.Optional(Type.String({ description: "handoff: the one next step, on one line." })),
 	reviewedHead: Type.Optional(Type.String({ description: "handoff: the head the review saw; goes with review." })),
-	review: Type.Optional(Type.String({ description: 'handoff: the review verdict, e.g. "P0/P1=0"; goes with reviewedHead.' })),
-	tests: Type.Optional(Type.Array(TestRun, { description: "handoff: test runs you ran on the head or an ancestor." })),
+	review: Type.Optional(Type.String({ description: 'handoff: the verdict, e.g. "P0/P1=0"; goes with reviewedHead.' })),
+	tests: Type.Optional(Type.Array(TestRun, { description: "handoff: your runs on the head or an ancestor." })),
 	blockers: Type.Optional(Type.Array(Type.String(), { description: "handoff: one line each." })),
-	pr: Type.Optional(Type.Integer({ description: "handoff: an open pull request of the branch in the ticket's repository." })),
-	release: Type.Optional(Type.Boolean({ description: "handoff: release your claim (assignment and label) before the post, so another user can claim." })),
-	message: Type.Optional(Type.String({ description: "close: the completion comment for a standalone ticket." })),
-	mergedSha: Type.Optional(
-		Type.String({ description: "close: the merge commit. Required for a ticket in a work order; for a standalone ticket, the commit to record." }),
-	),
+	pr: Type.Optional(Type.Integer({ description: "handoff: the branch's open pull request." })),
+	release: Type.Optional(Type.Boolean({ description: "handoff: give up your claim for another user." })),
+	options: Type.Optional(Type.Object({}, { additionalProperties: true, description: "setup or labels fields; see the team-work skill. Never pass token values." })),
 });
 
 // Checked on use, not sent to the model on every turn.
@@ -112,9 +128,22 @@ export function projectParams({ action, options, ...flat }: TeamWorkParams): Tea
 }
 
 export interface TeamWorkParams extends ProjectOptions {
-	action: (typeof TICKET_ACTIONS)[number] | (typeof PROJECT_ACTIONS)[number];
+	action: (typeof EVERYDAY_ACTIONS)[number] | (typeof TICKET_ACTIONS)[number] | (typeof PROJECT_ACTIONS)[number];
 	ticket?: string;
+	title?: string;
+	body?: string;
+	bodyFile?: string;
+	label?: string;
+	priority?: number;
+	status?: string;
+	assignee?: string;
+	parent?: string;
+	todo?: number;
+	query?: string;
+	tickets?: { ticket: string; commit?: string; repo?: string; message?: string; messageFile?: string }[];
 	download?: boolean;
+	commentId?: string;
+	/** The name of `commentId` before 0.10; still read, no longer in the schema. */
 	comment?: string;
 	list?: boolean;
 	before?: string;

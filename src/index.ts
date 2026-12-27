@@ -1,12 +1,13 @@
 /**
  * pi-team-work: one tool, `team_work`, that sets a project up for ticket
- * tracking and starts, hands off, picks up, and closes tracker tickets
- * through ttt (team-toon-tack). Only explicit requests from the shared pool
- * can start a ticket or create one outside the tool. The session prompt hook
- * only reads local files. A comment is written only by the
- * handoff or declare action, and setup and label writes run only after the user
- * confirmed them in the same call. `release` writes one status, and only for
- * work nobody has. It needs neither sb nor a subagent host.
+ * tracking and creates, reads, edits, comments on, starts, hands off, picks
+ * up, and closes tracker tickets through ttt (team-toon-tack). Only explicit
+ * requests from the shared pool can start a ticket or create one outside the
+ * tool. The session prompt hook only reads local files. Creating, commenting,
+ * editing and closing run without a dialog in the workspace's own project
+ * (own-project.ts); a handoff, a risk declaration, setup and label writes run
+ * only after the user confirmed them in the same call. `release` writes one
+ * status, and only for work nobody has. It needs neither sb nor a subagent host.
  */
 
 import { statSync } from "node:fs";
@@ -26,6 +27,8 @@ import { decline, forget, setup } from "./actions/setup.ts";
 import type { ActionResult } from "./actions/types.ts";
 import { type Clock, clockOf, realClock } from "./around.ts";
 import { dailySync } from "./daily-sync.ts";
+import { checkAbilities, isEveryday, prepare, runEveryday } from "./everyday.ts";
+import { refuseElsewhere } from "./own-project.ts";
 import { Params, projectParams, type TeamWorkParams } from "./params.ts";
 import { overrideName, resolveProject, sessionEnv, workspaceDir } from "./project.ts";
 import { createPathsCache } from "./paths.ts";
@@ -42,17 +45,13 @@ export type { TeamWorkParams } from "./params.ts";
 export const TOOL_NAME = "team_work";
 
 export const DESCRIPTION = [
-	`Work a tracker ticket (GitHub, GitLab, Linear, Trello, or a local board) through ttt (team-toon-tack >= ${REQUIRED_TTT}), run in the current ttt workspace.`,
-	"action=next lists free Todo tickets by priority, due date and age (limit, repos; needs ttt list-fields). Read-only. Checks local sb holders and remote branches, not boxes.",
-	"action=start reads then claims a ticket through ttt (order and project for a work order). If already yours, check the sb holders before working. Add the returned todo seed with its metadata unchanged. Never retry a refused claim.",
-	"action=handoff verifies and previews the handoff, posting only on user confirmation. Without UI it only previews. Pass only verified commits, tests you ran, review verdicts, blockers and one next step. Include the worker's risk at the final head if used.",
-	"action=declare previews the worker's new risk declaration and posts only after confirmation. Use risk as specified by integrating/playbooks/receive-car.md.",
-	"action=pickup reads the latest risk and handoff, checks head and reviewed head against origin/<branch> after fetching, and returns a todo seed without claiming. Use it to list a ticket; start when work begins. Both report pool returns.",
-	"action=claims lists the current user's stalled tickets and unread sources. action=release moves one from In Progress back to Todo (status only) after a day untaken in sb's pool, with no main, car, device, recent branch or handoff; else it refuses.",
-	"start and pickup show ten comment previews. action=comments reads one comment or lists previews. action=attachments downloads files from the ticket and all comments. Both are read-only and return URLs on older ttt.",
-	"action=close binds integrating's Handoff route ticket closer for a local work order to the copy that writes it (`ttt order close --merged <mergedSha>`), else it refuses and names who writes it; a standalone ticket closes with `ttt done -m <message>`.",
-	"Never close tickets from a todo list or a status board, and never use gh/glab issue commands for these steps.",
-	"For setup and labels pass options as in the team-work skill. Set up the source the user chose; on a forge let the user bind existing labels or create new ones. Writes need confirmation. tokenEnv takes an environment variable name, never a token. decline records that the user wants no ticket tracking; forget clears the decision.",
+	"Work with tickets (GitHub, GitLab, Linear, Trello, local board) through ttt, in the current workspace. Use this instead of gh, glab or ttt for these steps; rarer ones go to ttt or gh.",
+	"No dialog in your own project: create opens a ticket and returns a todo seed (todo links an existing todo); comment posts body as a progress note; edit; close completes merged work, several at once with tickets, each with its own commit. A ticket in a work order closes alone, with mergedSha, from the copy that writes the order.",
+	"Read-only: show; list (search and filters, closed ones by status); next (free Todo tickets by priority); comments (one in full, or previews); attachments (downloads); claims (your stalled tickets); pickup (latest handoff and risk, checked against origin/<branch>, with a todo seed).",
+	"start claims a ticket when work begins and returns its handoff, comment previews and todo seed; keep the seed's metadata. If it was already yours, check the holders first. Never retry a refused claim. release returns an untaken ticket to Todo.",
+	"handoff passes unfinished work to someone else: only verified commits, tests you ran, review verdicts, blockers and one next step. declare posts a new risk. Both post only after the user confirms.",
+	"Never close tickets from a todo list or status board.",
+	"setup and labels take options as in the team-work skill, for the source the user chose, and ask before writing; tokenEnv is a variable's name, never a token. decline records that the user wants no ticket tracking; forget clears that.",
 ].join(" ");
 
 function required(params: TeamWorkParams, names: (keyof TeamWorkParams)[]): void {
@@ -90,7 +89,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 		return dailySync({ env: baseEnv, key, features, source: workspace?.source, now: clock.now, run: () => ttt.run(["sync"], { timeout }) });
 	}
 
-	async function ticketAction(params: TeamWorkParams, ttt: Ttt, pi: ExtensionAPI, sessionId: string, ui: Confirmer, work: WorkContext, names: () => Promise<string[]>, signal?: AbortSignal): Promise<ActionResult> {
+	async function ticketAction(params: TeamWorkParams, ttt: Ttt, pi: ExtensionAPI, sessionId: string, ui: Confirmer, work: WorkContext, names: () => Promise<string[]>, personalMissing: () => Promise<boolean>, signal?: AbortSignal): Promise<ActionResult> {
 		required(params, ["ticket"]);
 		const ticket = params.ticket ?? "";
 		const { cwd } = ttt;
@@ -115,14 +114,15 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 			case "comments":
 				return comments(ttt, { ...params, ticket }, { features, env: baseEnv });
 			case "attachments":
-				if ([params.comment, params.download, params.list, params.before, params.limit].some(value => value !== undefined)) {
+				if ([params.commentId, params.download, params.list, params.before, params.limit].some(value => value !== undefined)) {
 					throw new TeamWorkRefusal("attachments downloads the whole ticket. Use comments for a single comment or a text-only read.");
 				}
 				return attachments(ttt, ticket, { features, env: baseEnv });
 			case "release":
 				return release(ttt, ticket, caps, { clock: clockOf(clock, signal), project: await resolveProject(cwd), sb: sbOf(pi, ttt), names });
 			case "close":
-				return close(ttt, { ...params, ticket });
+				refuseElsewhere(caps, [ticket]);
+				return close(ttt, { ...params, ticket }, { caps, ui, personalMissing, ...(signal ? { signal } : {}) });
 			default:
 				throw new TeamWorkRefusal(`${params.action} is not a ticket action.`);
 		}
@@ -140,10 +140,15 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 			name: TOOL_NAME,
 			label: "Team Work",
 			description: DESCRIPTION,
-			promptSnippet: "Find free tickets, work them through ttt, read comments and set up tracking or labels",
+			promptSnippet: "Create, find, read, comment on, edit, start, hand off and close tickets",
 			parameters: Params,
 			async execute(_toolCallId, raw, signal, _onUpdate, ctx) {
-				const params = raw as TeamWorkParams;
+				const params = { ...(raw as TeamWorkParams) };
+				// `comment` was commentId's name when only reading existed; an old session may still pass it.
+				if (params.action !== "comment" && params.comment !== undefined) {
+					params.commentId ??= params.comment;
+					delete params.comment;
+				}
 				// One absolute workspace override for every ttt call this action makes.
 				const env = sessionEnv(baseEnv, ctx.cwd);
 				const via = overrideName(baseEnv);
@@ -214,6 +219,11 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 						result = await claims(ttt, await capsOf(ttt), { clock: clockOf(clock, signal), project: await resolveProject(ctx.cwd), sb: sbOf(pi, ttt), sync: () => syncToday(ttt, 120_000) });
 						break;
 					}
+					case "create":
+					case "comment":
+					case "edit":
+					case "show":
+					case "list":
 					case "start":
 					case "handoff":
 					case "declare":
@@ -228,8 +238,23 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 						};
 						const currentName = async () => ((ws) => (ws ? readWorkspace(ws.dir, ws.files)?.currentUserDisplayName : undefined))(await filesOf());
 						const names = async () => ((ws) => (ws ? currentUserNames(ws.files) : []))(await filesOf());
-						await checkTrackerComment(params, currentName);
-						result = await ticketAction(params, createTtt(runner, env, ctx.cwd, signal), pi, ctx.sessionManager.getSessionId(), ui, workContext(() => toolsOf(pi), clock, ctx.sessionManager), names, signal);
+						const personalMissing = async () => ((ws) => (ws ? readWorkspace(ws.dir, ws.files)?.personalMissing === true : false))(await filesOf());
+						const everyday = isEveryday(params) ? prepare(params, ctx.cwd, env) : undefined;
+						await checkTrackerComment(params, env, currentName, everyday?.texts);
+						if (params.action === "comments" && (params.body !== undefined || params.bodyFile !== undefined)) throw new TeamWorkRefusal("comments only reads; action=comment posts.");
+						if (everyday) {
+							const ttt = createTtt(runner, env, ctx.cwd, signal);
+							const caps = await capsOf(ttt);
+							try {
+								checkAbilities(everyday, caps);
+							} catch (error) {
+								checked.delete(ttt.cwd);
+								throw error;
+							}
+							result = await runEveryday(ttt, everyday, { caps, ui, personalMissing, ...(signal ? { signal } : {}) });
+							break;
+						}
+						result = await ticketAction(params, createTtt(runner, env, ctx.cwd, signal), pi, ctx.sessionManager.getSessionId(), ui, workContext(() => toolsOf(pi), clock, ctx.sessionManager), names, personalMissing, signal);
 						if (params.action === "start" || params.action === "pickup") {
 							// In the background, and past this call's abort: nobody waits for it.
 							void syncToday(createTtt(runner, env, ctx.cwd), 180_000).catch(() => undefined);
@@ -243,7 +268,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 					}
 					default:
 						throw new TeamWorkRefusal(
-							`Unknown action ${String((params as { action: unknown }).action)}: use next, start, handoff, declare, pickup, comments, attachments, release, close, setup, decline, forget, labels, or claims.`,
+							`Unknown action ${String((params as { action: unknown }).action)}: use create, comment, edit, show, list, next, start, handoff, declare, pickup, comments, attachments, release, close, setup, decline, forget, labels, or claims.`,
 						);
 				}
 				return { content: [{ type: "text", text: result.text }], details: result.details };

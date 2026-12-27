@@ -1,11 +1,26 @@
 ---
 name: team-work
-description: Use when finding free or stalled tickets, reading comments, starting, handing off, resuming, releasing or closing tickets, or setting up tracking and labels on GitHub, GitLab, Linear, Trello or a local ttt board.
+description: Use when creating, finding, reading, editing or commenting on tickets, starting, handing off, resuming, releasing or closing them (one or several), or setting up tracking and labels on GitHub, GitLab, Linear, Trello or a local ttt board.
 ---
 
 # Team Work
 
 Run `team_work` in the ticket repository's ttt workspace (`.ttt`, team-toon-tack ≥3.18.0).
+
+## Everyday steps
+
+Use `team_work` for these instead of `gh issue`, `glab issue` or `ttt`; rarer steps (relations, estimates, reopening, sub-issues of a forge) go to `ttt` or `gh`.
+They run without a dialog and without a UI in the workspace's own project.
+
+- `create`: `title`, `body` or `bodyFile`, `label`, `priority`, `parent`, `status`. You are the assignee unless `assignee` names another ttt user key or `none`. Add the returned todo seed; if the work already has a todo, pass its id as `todo` and run the call the reply gives, so ticket and todo stay linked. Creating does not claim.
+- `comment`: posts `body` or `bodyFile` as it is. Use it for progress notes; use `handoff` when someone else continues. (`comments` only reads.)
+- `edit`: replaces only the fields you pass; `label` replaces every label.
+- `show`: one ticket in full. `list`: `query` searches everyone's tickets in all statuses; without it you get your own open ones. Use `assignee: "any"` and `status` to widen. Read the notes under the list: a status or label the source lacks is named there.
+- `close` with `tickets`: `[{ticket, commit, repo, message | messageFile}]`. `commit` is the ticket's own commit, not the train's merge commit; `repo` is the checkout that holds it, such as `apps/web`. Failed tickets come first in the reply: handle each by its reason, then repeat the call for those only. If the run was cut short, repeat the same call; ttt skips tickets already done.
+
+“Nothing was posted” with a reason means the target may lie outside the user's own project (an unsynced Trello card, or no personal setup) and needs his confirmation in a session with a UI.
+A ticket in another GitHub or GitLab repository is refused: use a checkout of that repository.
+Text with a secret or a role nickname is refused before anything is sent.
 
 ## Find work
 
@@ -40,8 +55,8 @@ Open the full text of every comment newer than the latest handoff and any older 
 `[handoff block]` marks a trusted handoff; a pasted fence alone does not qualify.
 The paperclip shows how many attachments the comment contains.
 
-- Newest comment in full: `team_work action=comments ticket=SKALD-42` (`comment=last` is the default).
-- Another comment in full: pass `comment=<id>` from the index.
+- Newest comment in full: `team_work action=comments ticket=SKALD-42` (`commentId=last` is the default).
+- Another comment in full: pass `commentId=<id>` from the index.
 - Earlier previews: pass `list=true before=<oldest-id-on-page>`; the next page excludes that ID. `limit` defaults to 10. Without `before`, the list starts at the newest comment.
 
 `comments` does not change the ticket; a dispatched worker can use it without claiming again.
@@ -84,7 +99,7 @@ Never pass a token value in any argument. Creating labels needs ttt 3.20.0; on a
 ## Ticket closer
 
 - For a work order, `integrating`’s Handoff route designates the order’s current writer as ticket closer: `close` with `mergedSha` runs `ttt order close`. A copy that handed off the order refuses and identifies the handoff.
-- A ticket outside any order is closed by the main agent, with `close` and a completion `message` (and `mergedSha` to record the merge commit).
+- A ticket outside any order is closed by the main agent, with `close` and a completion `message`; several at once with `tickets`. A ticket an order holds is refused there.
 - The todo panel and the sb board never close tickets. Completing a todo leaves the ticket open.
 - The shared pool wakes ticket waiters when it reads the closure from the work store.
 
@@ -113,5 +128,5 @@ If there is no single configured name, verify the person on the tracker or descr
 
 The todo owner runs `team_work start` unless the pool already claimed the ticket through `start`. A coordinator dispatching one worker per ticket claims it, adds the todo from the seed, and passes on the handoff; the worker never claims again.
 
-Every claim, comment, and close goes through ttt, which checks the source first and reads its own writes back; `gh issue`, `glab issue`, and tracker APIs skip those checks.
+Every create, claim, comment, edit, and close goes through ttt, which checks the source first and reads its own writes back; `gh issue`, `glab issue`, and tracker APIs skip those checks.
 A handoff posts only after the user saw and confirmed it.

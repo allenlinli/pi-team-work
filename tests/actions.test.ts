@@ -134,13 +134,14 @@ test("comment reader: full text defaults to last, accepts an opaque id, and pres
 	const pi = loadPi(fake.env);
 	for (const [params, id, author, body] of [
 		[{}, "c12", "bob", latestBody], [{ comment: "last" }, "c12", "bob", latestBody],
+		[{ commentId: "c12" }, "c12", "bob", latestBody],
 		[{ comment: "c02" }, "c02", "bob", "\n  Keep this indentation.\r\nSecond paragraph.  \n"],
 	] as const) {
 		const { text } = await pi.call({ action: "comments", ticket: "42", ...params });
 		assert.ok(text.endsWith(`\n${body}`));
 		assert.match(text.split("\n")[0]!, new RegExp(`${id}.*${author}.*2026-12-`));
 	}
-	assert.deepEqual(fake.work(), Array.from({ length: 3 }, () => ["show", "42", "--remote", "--toon"]));
+	assert.deepEqual(fake.work(), Array.from({ length: 4 }, () => ["show", "42", "--remote", "--toon"]));
 	assert.deepEqual(pi.confirms, []);
 });
 

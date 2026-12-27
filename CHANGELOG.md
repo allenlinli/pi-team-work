@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- New actions for everyday steps: `create`, `comment`, `edit`, `show` and `list`. `create` returns a todo seed, or the call that links an existing todo.
+- `close` takes several `tickets`, each with its own commit, repository and message or message file, claimed or not. Failures are listed first and do not stop the others. The work-order route is unchanged.
+- Creating, commenting, editing and closing need no dialog in your own project and work without a UI. A Trello card outside the workspace's synced cards, or a clone without your personal setup, still asks. Single `close` now asks in those two cases as well.
+- Text with a private key, a known token format or the value of a secret environment variable is refused before anything is posted, in handoffs too.
+- `comments` now takes `commentId`; `comment` still works there.
+- The tool description is a third shorter.
+- `list`, `close` with `tickets` and label edits need ttt 4.4.0; `create`, `comment` and other edits need 3.22.0.
+
+- 新增日常操作 `create`、`comment`、`edit`、`show` 和 `list`。`create` 會回傳建立待辦項目所需的資料，或把任務連到現有待辦的指令。
+- `close` 可用 `tickets` 一次結束多張任務，每張各附提交、儲存庫和說明（或說明檔），沒有人認領過的也可以。失敗的會先列出，不影響其他張。工單的結案方式不變。
+- 在自己的專案裡建立、留言、修改和結案都不需確認，沒有介面時也能執行。工作區沒有同步過的 Trello 卡片，或還沒完成個人設定的專案副本，仍會先問你；單張 `close` 遇到這兩種情況現在也會問。
+- 文字中若有私鑰、已知格式的權杖或機密環境變數的值，張貼前就會拒絕，交接留言也一樣。
+- `comments` 改用 `commentId` 指定留言，原本的 `comment` 仍可使用。
+- 工具說明縮短三分之一。
+- `list`、搭配 `tickets` 的 `close` 和標籤修改需要 ttt 4.4.0；`create`、`comment` 和其他修改需要 3.22.0。
+
 ## 0.9.0
 
 - `next` lists available Todo tickets across cycles and workspaces by priority, due date and age. It checks remote branches and local pi-straw-boss holders without claiming anything. Requires ttt 4.3.0 or later with `list-fields`.

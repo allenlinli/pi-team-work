@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { projectParams, type TeamWorkParams } from "../src/params.ts";
+import { EVERYDAY_ACTIONS, PROJECT_ACTIONS, projectParams, TICKET_ACTIONS, type TeamWorkParams } from "../src/params.ts";
 import extension, { DESCRIPTION, TOOL_NAME } from "../src/index.ts";
 import { CAPS, capsToon, fakeTtt, loadPi, showToon } from "./helpers.ts";
 
@@ -39,12 +39,12 @@ test("only prompt.ts handles session events; only seam.ts answers the two pool r
 	}
 });
 
-test("description and parameters together fit 6,600 characters, including next and the options envelope", () => {
+test("the description fits 1,600 characters, 5,600 with the parameters, and names every action", () => {
 	const { tool } = loadPi({});
 	const schema = JSON.stringify(tool.parameters);
 	const size = tool.description.length + schema.length;
-	assert.ok(size <= 6600, `team_work: ${size} characters`);
-	assert.match(tool.description, /action=next/);
+	assert.ok(size <= 5600 && tool.description.length <= 1600, `team_work: ${tool.description.length} of ${size} characters`);
+	for (const action of [...EVERYDAY_ACTIONS, ...TICKET_ACTIONS, ...PROJECT_ACTIONS]) assert.match(tool.description, new RegExp(`\\b${action}\\b`));
 	assert.match(tool.description, /decline.*user wants no ticket tracking/);
 	assert.match(tool.description, /source the user chose/);
 	assert.match(tool.description, /tokenEnv.*variable/);

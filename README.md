@@ -2,7 +2,7 @@
 
 [繁體中文](README.zh-TW.md)
 
-pi-team-work gives [pi](https://pi.dev) a `team_work` tool for working with GitHub and GitLab issues, Linear, Trello, and local boards through [ttt (team-toon-tack)](https://github.com/wayne930242/team-toon-tack). A handoff comment on the ticket records the branch, commit, verification, and next step so another session can pick up the work from a clone.
+pi-team-work gives [pi](https://pi.dev) a `team_work` tool for working with GitHub and GitLab issues, Linear, Trello, and local boards through [ttt (team-toon-tack)](https://github.com/wayne930242/team-toon-tack). It covers the everyday steps: create, find, comment on, edit and close tickets. A handoff comment on the ticket records the branch, commit, verification, and next step so another session can pick up the work from a clone.
 
 ## Install
 
@@ -21,6 +21,11 @@ Run pi in the project checkout. Use `setup` to create a ttt workspace or finish 
 - `decline`: Record that the project does not need ticket tracking; leave any existing workspace intact.
 - `forget`: Clear the saved tracking decision without changing the workspace.
 - `labels`: List, create, edit, or bind the workspace's GitHub or GitLab labels.
+- `create`: Open a ticket, assigned to you unless you name someone else. The reply carries a todo seed, or links the ticket to the todo whose ID you pass.
+- `comment`: Post a comment from `body` or `bodyFile`, such as a progress note.
+- `edit`: Replace a ticket's title, description, labels or priority.
+- `show`: Read one ticket in full, with its latest handoff and comment previews.
+- `list`: Search tickets and filter them by status, label, assignee and priority, closed ones included.
 - `next`: Find Todo tickets you can start without claiming them.
 - `start`: Claim a ticket when work begins, optionally into a work order. The reply gives the status before the claim, priority if known, warnings, latest handoff, comment index and todo seed. The title and URL appear in the seed.
 - `handoff`: Preview an evidence-checked handoff comment and post it after you confirm.
@@ -30,7 +35,9 @@ Run pi in the project checkout. Use `setup` to create a ttt workspace or finish 
 - `attachments`: Download files from the ticket body and all its comments to the local pi agent directory. This does not change the ticket.
 - `claims`: List your tickets that stand still, without changing any of them. See [Tickets that stand still](#tickets-that-stand-still).
 - `release`: Move one ticket from In Progress back to Todo when its work was given back and nobody took it for a day.
-- `close`: Complete a standalone ticket, or close its work order after merge from the checkout that owns the order.
+- `close`: Complete one or several standalone tickets, or close its work order after merge from the checkout that owns the order.
+
+See [Everyday steps](#everyday-steps) for examples.
 
 Put `setup` and `labels` fields inside `options`, for example `{"action":"setup","options":{"source":"local","team":"APP"}}` or `{"action":"labels","options":{"op":"list"}}`.
 See the [team-work skill](skills/team-work/SKILL.md#setting-a-project-up) for all fields.
@@ -41,14 +48,36 @@ Check before starting the same work twice.
 
 `start` and `pickup` show the newest ten comments, with each ID, author, timestamp, length, and first line.
 Before working, read the comments posted since the latest handoff and any older ones that look relevant.
-`team_work action=comments ticket=SKALD-42` reads the latest comment (`comment=last`); pass `comment=<id>` to read another.
+`team_work action=comments ticket=SKALD-42` reads the latest comment (`commentId=last`); pass `commentId=<id>` to read another.
 The paperclip count shows which comments have attachments. If ttt advertises `attachments`, reading a comment also downloads its files and returns the local paths; pass `download=false` for text alone.
 Without that capability the tool returns URLs from the text instead.
 For older previews, use `list=true before=<oldest-id-on-page>`; `limit` defaults to 10.
 
 Name people in ticket comments by their tracker display name (login on GitHub and GitLab).
 `start` and `pickup` return `currentUserDisplayName` when the workspace identifies one person.
-`handoff`, `declare`, and `close` reject text containing “the boss” or 「老闆」 before previewing or posting it.
+Every action that posts text rejects “the boss” or 「老闆」 before previewing or posting it. It also rejects private keys, common token formats and the values of environment variables named like a token, key or password.
+
+## Everyday steps
+
+```json
+{"action":"create","title":"Dice drop modifiers","body":"Steps: …","label":"bug","todo":12}
+{"action":"comment","ticket":"SKALD-42","body":"The parser is done; the UI is next."}
+{"action":"list","query":"map marker","status":"Closed","limit":20}
+{"action":"close","tickets":[
+  {"ticket":"MP-1","commit":"abc1234","repo":"apps/web","message":"Fixed the total."},
+  {"ticket":"MP-2","commit":"def5678","repo":"apps/api","messageFile":"notes/mp-2.md"}]}
+```
+
+These steps run without a dialog, and without a UI, in the project the workspace is configured for.
+Two cases still ask first: a Trello card this workspace never synced, which may be on another board, and any write from a clone where you have not finished your personal setup.
+On GitHub and GitLab the workspace writes to one repository, so a ticket of another is refused.
+
+- `create`: `assignee` is a user key from ttt's config, or `none`. With `todo`, the reply gives the call that links your todo to the ticket.
+- `edit`: `label` replaces all labels. An unknown label refuses the edit.
+- `list`: without `query` it lists your open tickets; `assignee: "any"` lists everyone's, and `status` reaches closed ones. With `query` it searches everyone's tickets in every status. Text search works on Linear, GitHub and GitLab. The default limit is 20.
+- `close` with `tickets`: each ticket has its own message, and optionally its own commit and the checkout that holds it. Nobody has to have claimed it. One failure does not stop the others, and the reply lists the failures first. A ticket in an open work order is refused; close that one by itself with `mergedSha`.
+
+`list`, `close` with `tickets`, and label edits need ttt 4.4.0 or later (`source-search`, `done-list` and `strict-labels` in `ttt capabilities --toon`); `create`, `comment` and other edits need 3.22.0. An older ttt gets a refusal that names the version.
 
 ## Find the next ticket
 
@@ -132,4 +161,4 @@ With a ttt that lists `work-store`, `start`, `pickup` and `claims` run `ttt sync
 
 ## Safety
 
-Setup, handoff posts, risk declarations, and label changes require confirmation. `release` does not: it changes one status, under the conditions above. Token values are never shown: `tokenEnv` takes only an environment variable name. All tracker writes go through ttt; other external commands only query Git, the tracker, pi-straw-boss or the code host, including fetching the ticket's branches for `pickup`, `claims` and `release`.
+Setup, handoff posts, risk declarations, and label changes require confirmation. Creating, commenting on, editing and closing tickets do not in your own project; see [Everyday steps](#everyday-steps) for the exceptions. Neither does `release`: it changes one status, under the conditions above. Token values are never shown: `tokenEnv` takes only an environment variable name. All tracker writes go through ttt; other external commands only query Git, the tracker, pi-straw-boss or the code host, including fetching the ticket's branches for `pickup`, `claims` and `release`.

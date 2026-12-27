@@ -6,11 +6,11 @@ import { readTicket } from "../ticket.ts";
 import { TeamWorkRefusal, type Ttt } from "../ttt.ts";
 import type { ActionResult } from "./types.ts";
 
-type CommentsParams = Pick<TeamWorkParams, "comment" | "list" | "before" | "limit" | "download"> & { ticket: string };
+type CommentsParams = Pick<TeamWorkParams, "commentId" | "list" | "before" | "limit" | "download"> & { ticket: string };
 
 export async function comments(ttt: Ttt, params: CommentsParams, context: CommentContext): Promise<ActionResult> {
 	if (params.list && params.download !== undefined) throw new TeamWorkRefusal("comments: download goes with full text, not list: true.");
-	if (params.list && params.comment !== undefined) throw new TeamWorkRefusal("comments: choose comment or list: true, not both.");
+	if (params.list && params.commentId !== undefined) throw new TeamWorkRefusal("comments: choose commentId or list: true, not both.");
 	if (!params.list && (params.before !== undefined || params.limit !== undefined)) throw new TeamWorkRefusal("comments: before and limit require list: true.");
 	if (params.limit !== undefined && (!Number.isSafeInteger(params.limit) || params.limit < 1)) throw new TeamWorkRefusal("comments: limit must be a positive integer.");
 	const doc = await readTicket(ttt, params.ticket);
@@ -20,7 +20,7 @@ export async function comments(ttt: Ttt, params: CommentsParams, context: Commen
 		const index = await commentIndex(ttt, doc, context.features.includes("comment-read"), params.before, params.limit);
 		return { text: describeIndex(ticket, index), details: { ...details, commentIndex: index } };
 	}
-	const id = params.comment ?? "last";
+	const id = params.commentId ?? "last";
 	const c = doc.comments[id === "last" ? 0 : commentPosition(doc, id)];
 	if (!c) return { text: `${ticket}: no comments.`, details: { ...details, comment: null } };
 	let full = c;
