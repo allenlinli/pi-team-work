@@ -6,6 +6,7 @@
 
 import { execFile } from "node:child_process";
 import { decode } from "@toon-format/toon";
+import { isAbort } from "./around.ts";
 
 export const REQUIRED_TTT = "3.18.0";
 export const REQUIRED_FEATURES = ["show-toon", "handoff"] as const;
@@ -19,6 +20,9 @@ export class TeamWorkRefusal extends Error {
 		this.name = "TeamWorkRefusal";
 	}
 }
+
+/** A run that ended before ttt could say what it did: out of time, or killed. */
+export class CutShort extends TeamWorkRefusal {}
 
 export interface RunResult {
 	code: number;
@@ -48,7 +52,9 @@ export const spawnRunner: Runner = (bin, args, { cwd, env, signal, timeout = TIM
 			(error, stdout, stderr) => {
 				if (error && typeof error.code !== "number") {
 					if (error.code === "ENOENT") reject(new TeamWorkRefusal(`${bin} was not found.`));
-					else if (error.killed) reject(new TeamWorkRefusal(`${bin} ${args[0] ?? ""} did not finish within ${timeout / 1000} s.`));
+					else if (error.killed) reject(new CutShort(`${bin} ${args[0] ?? ""} did not finish within ${timeout / 1000} s.`));
+					// Node's own message would repeat every argument, the posted text included.
+					else if (error.signal) reject(new CutShort(`${bin} ${args[0] ?? ""} was killed (${error.signal}).`));
 					else reject(error);
 					return;
 				}
@@ -166,6 +172,17 @@ export function createTtt(runner: Runner, env: NodeJS.ProcessEnv, cwd: string, s
 			return result;
 		},
 	};
+}
+
+/** Runs one write. Cut short, it may still have reached the tracker: the error says so with `unsure`. */
+export async function writing<T>(write: Promise<T>, unsure: string): Promise<T> {
+	try {
+		return await write;
+	} catch (error) {
+		if (isAbort(error)) throw new CutShort(`Stopped while ttt was writing. ${unsure}`);
+		if (error instanceof CutShort) throw new CutShort(`${error.message} ${unsure}`);
+		throw error;
+	}
 }
 
 const said = (value: unknown): value is string => typeof value === "string" && value.trim() !== "" && !value.includes("\0");

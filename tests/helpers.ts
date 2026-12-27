@@ -55,6 +55,8 @@ export interface TicketFields {
 	state?: string;
 	assignees?: string[];
 	localStatus?: string;
+	/** Whether config.teams lists its Linear team. */
+	teamConfigured?: boolean;
 	description?: string;
 }
 
@@ -71,6 +73,7 @@ export function showToon(ticket: TicketFields = {}, handoffs: Record<string, unk
 			assignees: ticket.assignees ?? [],
 			url: "https://github.com/wayne930242/skald/issues/42",
 			...(ticket.localStatus ? { localStatus: ticket.localStatus } : {}),
+			...(ticket.teamConfigured !== undefined ? { teamConfigured: ticket.teamConfigured } : {}),
 			description: ticket.description ?? "The roller drops modifiers.",
 		},
 		comments: [],

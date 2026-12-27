@@ -3,19 +3,25 @@
 ## Unreleased
 
 - New actions for everyday steps: `create`, `comment`, `edit`, `show` and `list`. `create` returns a todo seed, or the call that links an existing todo.
-- `close` takes several `tickets`, each with its own commit, repository and message or message file, claimed or not. Failures are listed first and do not stop the others. The work-order route is unchanged.
-- Creating, commenting, editing and closing need no dialog in your own project and work without a UI. A Trello card outside the workspace's synced cards, or a clone without your personal setup, still asks. Single `close` now asks in those two cases as well.
-- Text with a private key, a known token format or the value of a secret environment variable is refused before anything is posted, in handoffs too.
-- `comments` now takes `commentId`; `comment` still works there.
-- The tool description is a third shorter.
+- `close` takes several `tickets`, each with its own commit, repository and message or message file, claimed or not. What needs attention is listed first and does not stop the others. The work-order route is unchanged.
+- Creating, commenting, editing and closing need no dialog in your own project and work without a UI. A Linear ticket of a team the workspace does not configure, a Trello card outside its synced cards, or a clone without your personal setup still asks. Single `close` now asks in those cases as well.
+- Text with a credential is refused before anything is posted, in handoffs too: private keys, known token formats, URLs with a password, `Authorization` headers, `NAME_TOKEN=value` and the values of secret environment variables. The refusal names the rule, not the value.
+- Text that holds a handoff or declaration block is refused; only `handoff` and `declare` post one, after you confirm.
+- The nickname check refuses “the boss” and 「老闆」 only where they mean a person, so a game's boss can be written about.
+- Closing says when the ticket was already done and whether the message was posted. A write cut short says it may have gone through.
+- `comments` now takes `commentId`, and `before` or `limit` lists previews; `comment` and `list` still work there.
+- The tool description and schema together stay under 5,000 characters.
 - `list`, `close` with `tickets` and label edits need ttt 4.4.0; `create`, `comment` and other edits need 3.22.0.
 
 - 新增日常操作 `create`、`comment`、`edit`、`show` 和 `list`。`create` 會回傳建立待辦項目所需的資料，或把任務連到現有待辦的指令。
-- `close` 可用 `tickets` 一次結束多張任務，每張各附提交、儲存庫和說明（或說明檔），沒有人認領過的也可以。失敗的會先列出，不影響其他張。工單的結案方式不變。
-- 在自己的專案裡建立、留言、修改和結案都不需確認，沒有介面時也能執行。工作區沒有同步過的 Trello 卡片，或還沒完成個人設定的專案副本，仍會先問你；單張 `close` 遇到這兩種情況現在也會問。
-- 文字中若有私鑰、已知格式的權杖或機密環境變數的值，張貼前就會拒絕，交接留言也一樣。
-- `comments` 改用 `commentId` 指定留言，原本的 `comment` 仍可使用。
-- 工具說明縮短三分之一。
+- `close` 可用 `tickets` 一次結束多張任務，每張各附提交、儲存庫和說明（或說明檔），沒有人認領過的也可以。需要處理的會先列出，不影響其他張。工單的結案方式不變。
+- 在自己的專案裡建立、留言、修改和結案都不需確認，沒有介面時也能執行。Linear 任務的團隊不在工作區設定裡、Trello 卡片沒有同步過，或專案副本還沒完成個人設定時，仍會先問你；單張 `close` 遇到這些情況現在也會問。
+- 文字中若有機密，張貼前就會拒絕，交接留言也一樣。檢查範圍包括私鑰、已知格式的權杖、帶密碼的網址、`Authorization` 標頭、`NAME_TOKEN=value` 和機密環境變數的值。拒絕訊息只寫出規則，不寫出內容。
+- 文字中若有交接或風險申報區塊也會拒絕。只有 `handoff` 和 `declare` 能在你確認後張貼這些區塊。
+- 「老闆」和「the boss」只有在指真人時才會拒絕，談到遊戲裡的 boss 不受影響。
+- 結案時會說明任務是否早已完成、說明有沒有貼出。寫入若中途停止，會提醒可能已經生效。
+- `comments` 改用 `commentId` 指定留言，傳入 `before` 或 `limit` 就會列出摘要；原本的 `comment` 和 `list` 仍可使用。
+- 工具說明和參數定義合計不超過 5,000 字元。
 - `list`、搭配 `tickets` 的 `close` 和標籤修改需要 ttt 4.4.0；`create`、`comment` 和其他修改需要 3.22.0。
 
 ## 0.9.0

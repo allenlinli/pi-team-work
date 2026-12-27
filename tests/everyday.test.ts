@@ -87,7 +87,7 @@ test("create reports a ticket ttt opened but could not record, so nobody opens i
 
 // ---- comment
 
-const COMMENTED: Rule = { match: ["comment"], stdout: ok("comment", { id: "SKALD-42", commented: true }) };
+const COMMENTED: Rule = { match: ["comment"], stdout: ok("comment", { id: "SKALD-42", title: "Fix the dice roller", commented: true }) };
 
 test("comment posts body exactly, through a private file that is gone afterwards", async () => {
 	const { fake, files, pi } = world([CAPS, COMMENTED]);
@@ -97,7 +97,7 @@ test("comment posts body exactly, through a private file that is gone afterwards
 	assert.equal(files[0]!.text, body);
 	assert.equal(existsSync(files[0]!.path), false);
 	assert.deepEqual(pi.confirms, []);
-	assert.match(text, /Comment posted to SKALD-42/);
+	assert.match(text, /Comment posted to SKALD-42 \(Fix the dice roller\)/);
 });
 
 test("comment and create read bodyFile from the session's folder", async () => {
@@ -131,7 +131,7 @@ for (const [name, params] of Object.entries(POSTS)) {
 	test(`${name}: a role nickname or a secret is refused before ttt runs, and the secret is not repeated`, async () => {
 		const { fake, pi } = world([CAPS], { DEPLOY_TOKEN: "s3cr3t-value-of-deploy" });
 		await assert.rejects(pi.call(params("等老闆確認"), NO_UI), /display name/);
-		for (const secret of ["s3cr3t-value-of-deploy", `ghp_${"a1B2".repeat(9)}`, "-----BEGIN OPENSSH PRIVATE KEY-----"]) {
+		for (const secret of ["s3cr3t-value-of-deploy", `ghp_${"a1B2".repeat(9)}`, `-----BEGIN OPENSSH PRIVATE KEY-----\n${"b3BlbnNz".repeat(8)}`]) {
 			await assert.rejects(pi.call(params(`see ${secret} here`), NO_UI), (e: Error) => /looks like a secret/.test(e.message) && !e.message.includes(secret));
 		}
 		assert.deepEqual(fake.calls(), []);
@@ -140,7 +140,7 @@ for (const [name, params] of Object.entries(POSTS)) {
 
 test("a nickname or secret inside a file is refused too", async () => {
 	const { fake, pi } = world([CAPS]);
-	writeFileSync(join(fake.dir, "key.txt"), "-----BEGIN RSA PRIVATE KEY-----\nabc");
+	writeFileSync(join(fake.dir, "key.txt"), "-----BEGIN RSA PRIVATE KEY-----\n" + "MIIEowIB".repeat(8));
 	const at = { ...NO_UI, cwd: fake.dir };
 	await assert.rejects(pi.call({ action: "comment", ticket: "42", bodyFile: "key.txt" }, at), /looks like a secret/);
 	await assert.rejects(pi.call({ action: "close", tickets: [{ ticket: "42", messageFile: "key.txt" }] }, at), /looks like a secret/);
@@ -189,13 +189,54 @@ test("shared settings this user never set up as their own ask before a write", a
 	assert.ok(!fake.work().some(([c]) => c === "create"));
 });
 
+/** A Linear world whose tickets answer by id, as `teams` says. */
+function linear(teams: Record<string, boolean | undefined>, ...rules: Rule[]) {
+	const shown = Object.entries(teams).map(([id, teamConfigured]): Rule => ({ match: ["show", id], stdout: showToon({ id, title: `Task ${id}`, ...(teamConfigured === undefined ? {} : { teamConfigured }) }) }));
+	return world([capsOf(FEATURES, { source: "linear", name: "Linear", capabilities: {} }), ...shown, ...rules]);
+}
+const wrote = (w: ReturnType<typeof world>) => w.fake.work().filter(([c]) => c !== "show").map(([c]) => c);
+
+test("a Linear ticket of a team the workspace does not configure asks first; one of ours does not", async () => {
+	const post = (ticket: string) => ({ action: "comment", ticket, body: "Hello" });
+	const headless = linear({ "X-1": false });
+	const { text, details } = await headless.pi.call(post("X-1"), NO_UI);
+	assert.match(text, /nothing was posted.*\nX-1 \(Task X-1\).*team/);
+	assert.equal(details.posted, false);
+	const yes = linear({ "X-1": false }, COMMENTED);
+	await yes.pi.call(post("X-1"), { answer: true });
+	assert.match(yes.pi.confirms[0]!.message, /Hello/);
+	const own = linear({ "MP-1": true }, COMMENTED);
+	await own.pi.call(post("MP-1"), NO_UI);
+	// An older ttt does not say the team, so the ticket may be anybody's.
+	const unknown = linear({ "MP-1": undefined });
+	assert.match((await unknown.pi.call(post("MP-1"), NO_UI)).text, /does not say.*4\.4\.0/);
+	assert.deepEqual([headless, yes, own, unknown].map(wrote), [[], ["comment"], ["comment"], []]);
+	for (const params of [{ action: "edit", ticket: "X-1", title: "x" }, { action: "close", tickets: [{ ticket: "X-1", message: "x" }] }]) {
+		const w = linear({ "X-1": false });
+		assert.equal((await w.pi.call(params, NO_UI)).details.posted, false);
+		assert.deepEqual(wrote(w), []);
+	}
+});
+
+test("a ticket of a list that cannot be read is left out and reported; the others close", async () => {
+	const w = linear({ "MP-1": true }, { match: ["show", "MP-404"], code: 7, stderr: "Issue MP-404 not found" }, closed(outcome("MP-1")));
+	const { text, details } = await w.pi.call({ action: "close", tickets: [{ ticket: "MP-404", message: "x" }, { ticket: "MP-1", message: "x" }] }, NO_UI);
+	assert.deepEqual(JSON.parse(w.files[0]!.text), [{ id: "MP-1", message: "x" }]);
+	assert.match(text, /^1 of 2 need attention:\nMP-404: .*not found/);
+	assert.match(text, /MP-1 \(Task MP-1\): closed/);
+	assert.deepEqual(details.failed, ["MP-404"]);
+	const none = linear({}, { match: ["show", "MP-404"], code: 7, stderr: "Issue MP-404 not found" });
+	assert.match((await none.pi.call({ action: "close", tickets: [{ ticket: "MP-404", message: "x" }] }, NO_UI)).text, /^1 of 1 need attention/);
+	assert.deepEqual(wrote(none), []);
+});
+
 // ---- edit
 
 test("edit replaces only the fields given, and an unknown label refuses instead of being dropped", async () => {
-	const { fake, pi } = world([CAPS, { match: ["edit"], stdout: ok("edit", { id: "SKALD-42", changed: ["title", "labelIds"] }) }]);
+	const { fake, pi } = world([CAPS, { match: ["edit"], stdout: ok("edit", { id: "SKALD-42", title: "Fix the dice roller", changed: ["title", "labelIds"] }) }]);
 	const { text } = await pi.call({ action: "edit", ticket: "42", title: "--dir=/x", label: "bug,ui", priority: 0 }, NO_UI);
 	assert.deepEqual(fake.work(), [["edit", "42", "--title=--dir=/x", "--label=bug,ui", "--strict-labels", "--priority=0", "--no-interactive", "--json"]]);
-	assert.match(text, /SKALD-42 updated: title, labels/);
+	assert.match(text, /SKALD-42 \(Fix the dice roller\) updated: title, labels/);
 	await assert.rejects(pi.call({ action: "edit", ticket: "42" }, NO_UI), /edit needs title, body, bodyFile, label or priority/);
 });
 
@@ -226,19 +267,30 @@ test("list searches at the source with every filter and prints a line per ticket
 	assert.deepEqual((details.tickets as { id: string }[]).map((t) => t.id), ["SKALD-3", "SKALD-4"]);
 });
 
-test("list says which scope it used and which filter name the source lacks", async () => {
-	const unmatched = ['no status matches "Done"; statuses: Open, Closed'];
-	const { fake, pi } = world([CAPS, { match: ["show", "--remote"], stdout: ok("show", { remote: true, tickets: [], count: 0, truncated: false, unmatched }) }]);
-	const { text } = await pi.call({ action: "list", status: "Done" }, NO_UI);
-	assert.deepEqual(fake.work(), [["show", "--remote", "--any-cycle", "--limit", "20", "--status", "Done", "--json"]]);
-	assert.match(text, /No tickets.*assigned to you/);
-	assert.match(text, /no status matches "Done"; statuses: Open, Closed/);
+test("list without a status asks for every open status of mine and says so (TWR-F007)", async () => {
+	const { fake, pi } = world([CAPS, { match: ["show", "--remote"], stdout: ok("show", { remote: true, tickets: [], count: 0 }) }]);
+	const { text } = await pi.call({ action: "list" }, NO_UI);
+	assert.deepEqual(fake.work(), [["show", "--remote", "--any-cycle", "--limit", "20", "--open", "--json"]]);
+	assert.match(text, /No tickets.*assigned to you.*every open status/);
+	for (const more of [{ status: "Closed" }, { query: "map" }]) {
+		await pi.call({ action: "list", ...more }, NO_UI);
+		assert.ok(!fake.work().at(-1)!.includes("--open"));
+	}
 	await assert.rejects(pi.call({ action: "list", query: "--dir=/x" }, NO_UI), /query must not start with "-"/);
+});
+
+test("a filter the source cannot match is an error with the names there are, never a list (TWR-F002)", async () => {
+	const unmatched = ['no status matches "Done"; statuses: Open, Closed'];
+	for (const tickets of [[], ROWS]) {
+		const { pi } = world([CAPS, { match: ["show", "--remote"], stdout: ok("show", { remote: true, tickets, count: tickets.length, unmatched }) }]);
+		await assert.rejects(pi.call({ action: "list", query: "Print", status: "Done,Open" }, NO_UI), /no status matches "Done"; statuses: Open, Closed/);
+	}
 });
 
 // ---- close with several tickets
 
-const outcome = (id: string, more: Record<string, unknown> = {}) => ({ id, outcome: "done", status: "Done", ...more });
+const outcome = (id: string, more: Record<string, unknown> = {}) => ({ id, outcome: "done", status: "Done", title: `Task ${id}`, ...more });
+const closed = (...tickets: Record<string, unknown>[]): Rule => ({ match: ["done", "--list"], stdout: ok("done", { tickets, commit: null, message: null }) });
 
 test("close takes several tickets, each with its own commit, repo and message, in one ttt run", async () => {
 	const { fake, files, pi } = world([CAPS, {
@@ -258,7 +310,7 @@ test("close takes several tickets, each with its own commit, repo and message, i
 	]);
 	assert.equal(existsSync(files[0]!.path), false);
 	assert.deepEqual(pi.confirms, []);
-	assert.match(text, /MP-2: closed.*parent MP-9 moved to Done/);
+	assert.match(text, /MP-2 \(Task MP-2\): closed.*parent MP-9 moved to Done/);
 	assert.match(text, /MP-3: already Done/);
 	assert.equal((details.tickets as unknown[]).length, 3);
 });
@@ -269,8 +321,8 @@ test("a ticket that fails is named first with its reason, and the closed ones ar
 		stdout: JSON.stringify({ v: 1, command: "done", ok: false, error: { code: "refused", message: "Failed: MP-2", details: { result: { tickets: [outcome("MP-1"), { id: "MP-2", outcome: "failed", code: "refused", reason: "work order app/x holds MP-2" }] } } } }),
 	}]);
 	const { text, details } = await pi.call({ action: "close", tickets: [{ ticket: "MP-1", message: "a" }, { ticket: "MP-2", message: "b" }] }, NO_UI);
-	assert.match(text, /^1 of 2 NOT closed/);
-	assert.ok(text.indexOf("MP-2: work order app/x holds MP-2") < text.indexOf("MP-1: closed"));
+	assert.match(text, /^1 of 2 need attention/);
+	assert.ok(text.indexOf("MP-2: work order app/x holds MP-2") < text.indexOf("MP-1 (Task MP-1): closed"));
 	assert.deepEqual(details.failed, ["MP-2"]);
 });
 
@@ -293,6 +345,45 @@ test("a single close asks on Trello outside the workspace's cards too", async ()
 	assert.ok(!fake.work().some(([c]) => c === "done"));
 });
 
+test("a ticket whose status moved but whose comment failed is not called NOT closed, and its parent is named (TWR-F004)", async () => {
+	const failed = { id: "MP-1", title: "Task MP-1", outcome: "failed", code: "refused", reason: "MP-1 is Done, but the completion comment is missing", parent: { id: "MP-9", status: "Done" } };
+	const { pi } = world([CAPS, { match: ["done", "--list"], code: 3, stdout: JSON.stringify({ v: 1, command: "done", ok: false, error: { code: "refused", message: "Failed: MP-1", details: { result: { tickets: [failed] } } } }) }]);
+	const { text } = await pi.call({ action: "close", tickets: [{ ticket: "MP-1", message: "x" }] }, NO_UI);
+	assert.doesNotMatch(text, /NOT closed/);
+	assert.match(text, /^1 of 1 need attention:\nMP-1 \(Task MP-1\): MP-1 is Done, but the completion comment is missing; its parent MP-9 moved to Done/);
+});
+
+test("closing says when a comment went on a ticket that was already done (TWR-F006)", async () => {
+	const { pi } = world([CAPS, closed(outcome("MP-1", { outcome: "already-done", commented: true }), outcome("MP-2", { outcome: "already-done" }))]);
+	const { text } = await pi.call({ action: "close", tickets: [{ ticket: "MP-1", message: "x" }, { ticket: "MP-2", message: "x" }] }, NO_UI);
+	assert.match(text, /MP-1 \(Task MP-1\): already Done; the message was posted to it/);
+	assert.match(text, /MP-2 \(Task MP-2\): already Done; no new comment/);
+});
+
+test("a close recorded only on this machine is not called closed (TWR-F010)", async () => {
+	const { pi } = world([CAPS, closed(outcome("MP-1", { status: "In Progress", localOnly: true }))]);
+	const { text, details } = await pi.call({ action: "close", tickets: [{ ticket: "MP-1", message: "x" }] }, NO_UI);
+	assert.match(text, /^1 of 1 need attention/);
+	assert.match(text, /MP-1 .*recorded on this machine only.*message was not posted.*ttt sync --update/);
+	assert.doesNotMatch(text, /MP-1.*: closed/);
+	assert.deepEqual(details.failed, []);
+});
+
+test("a single standalone close goes the same way on a ttt with done-list", async () => {
+	const { fake, files, pi } = world([CAPS, { match: ["show"], stdout: showToon() }, { match: ["order", "list"], stdout: "" }, closed(outcome("SKALD-42", { outcome: "already-done", commented: true }))]);
+	const { text } = await pi.call({ action: "close", ticket: "42", message: "late words", mergedSha: "9a8b7c6" }, NO_UI);
+	assert.deepEqual(JSON.parse(files[0]!.text), [{ id: "SKALD-42", message: "late words", commit: "9a8b7c6" }]);
+	assert.deepEqual(fake.work().map(([c]) => c), ["show", "order", "done"]);
+	assert.match(text, /SKALD-42 \(Task SKALD-42\): already Done; the message was posted to it/);
+});
+
+test("a blank body and a label without a name are refused, and nothing runs (TWR-F009)", async () => {
+	const { fake, pi } = world([CAPS]);
+	await assert.rejects(pi.call({ action: "comment", ticket: "42", body: "  \n" }, NO_UI), /comment posts and needs body or bodyFile/);
+	for (const action of ["edit", "create"]) await assert.rejects(pi.call({ action, ticket: action === "edit" ? "42" : "", title: "x", label: " , " }, NO_UI), /label holds no name/);
+	assert.deepEqual(fake.work(), []);
+});
+
 test("a field the action would ignore is refused by name", async () => {
 	const { fake, pi } = world([CAPS]);
 	await assert.rejects(pi.call({ action: "create", title: "x", description: "lost" }, NO_UI), /create does not take description; it takes title, body/);
@@ -300,10 +391,33 @@ test("a field the action would ignore is refused by name", async () => {
 	assert.deepEqual(fake.work(), []);
 });
 
-test("a run cut short says that some tickets may be closed and that the same call is safe", async () => {
-	const fake = fakeTtt([CAPS]);
-	const runner: Runner = (bin, args, options) => (args[0] === "done" ? Promise.resolve({ code: 1, stdout: "", stderr: "killed" }) : spawnRunner(bin, args, options));
-	const pi = loadPi(fake.env, createTeamWork({ env: fake.env, runner }));
+/** The fake, but ttt `command` really runs a program that outlives its limit, is killed from outside, or is aborted. */
+function cut(command: string, how: "timeout" | "kill" | "abort") {
+	const fake = fakeTtt([CAPS, ME, COMMENTED, { match: ["show"], stdout: showToon() }]);
+	const stop = new AbortController();
+	const runner: Runner = (bin, args, options) => {
+		if (args[0] !== command) return spawnRunner(bin, args, options);
+		if (how === "abort") setTimeout(() => stop.abort(), 50);
+		return spawnRunner(process.execPath, ["-e", how === "kill" ? "process.kill(process.pid, 'SIGKILL')" : "setTimeout(() => {}, 20000)", ...args], { ...options, signal: stop.signal, ...(how === "timeout" ? { timeout: 50 } : {}) });
+	};
+	return loadPi(fake.env, createTeamWork({ env: fake.env, runner }));
+}
+
+for (const how of ["timeout", "kill", "abort"] as const) {
+	test(`a write cut short (${how}) says it may have been posted, and does not repeat the text (TWR-F005)`, async () => {
+		for (const [command, params, advice] of [
+			["create", { action: "create", title: "x", body: "the whole body" }, /may have been (created|posted).*check with (action=)?list.*before/i],
+			["comment", { action: "comment", ticket: "42", body: "the whole body" }, /may have been posted.*check with action=comments.*before/i],
+			["edit", { action: "edit", ticket: "42", body: "the whole body" }, /may have been (made|changed).*check with action=show.*before/i],
+			["done", { action: "close", tickets: [{ ticket: "MP-1", message: "the whole body" }] }, /Some may be closed.*repeat the same call/],
+		] as const) {
+			await assert.rejects(cut(command, how).call(params, NO_UI), (e: Error) => advice.test(e.message) && !e.message.includes("the whole body"), command);
+		}
+	});
+}
+
+test("a close that ends without a result says that some tickets may be closed and that the same call is safe", async () => {
+	const { pi } = world([CAPS, { match: ["done"], code: 1, stderr: "killed" }]);
 	await assert.rejects(pi.call({ action: "close", tickets: [{ ticket: "MP-1", message: "x" }] }, NO_UI), /Some may be closed.*repeat the same call/);
 });
 

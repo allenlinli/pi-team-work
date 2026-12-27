@@ -11,7 +11,7 @@ import { edit } from "./actions/edit.ts";
 import { list } from "./actions/list.ts";
 import { show } from "./actions/show.ts";
 import type { ActionResult } from "./actions/types.ts";
-import { askUnlessOwn, type Gate, refuseElsewhere } from "./own-project.ts";
+import { askUnlessOwn, type Gate, refuseElsewhere, whyOutside } from "./own-project.ts";
 import type { TeamWorkParams } from "./params.ts";
 import { readText, sessionPath } from "./posting.ts";
 import { compareVersions, TeamWorkRefusal, type Ttt } from "./ttt.ts";
@@ -82,7 +82,7 @@ export interface Prepared {
 export function prepare(raw: TeamWorkParams, cwd: string, env: NodeJS.ProcessEnv): Prepared {
 	const params = { ...raw };
 	const { action } = params;
-	if (action === "comment" && !given(params.body) && !given(params.bodyFile)) {
+	if (action === "comment" && !params.body?.trim() && !given(params.bodyFile)) {
 		throw new TeamWorkRefusal("comment posts and needs body or bodyFile; action=comments reads.");
 	}
 	checkFields(params);
@@ -98,6 +98,7 @@ export function prepare(raw: TeamWorkParams, cwd: string, env: NodeJS.ProcessEnv
 		params.body = readText(params.bodyFile!, cwd, env);
 	} else if (!params.body?.trim()) delete params.body;
 	if (!params.label?.trim()) delete params.label;
+	else if (!/[^\s,]/.test(params.label)) throw new TeamWorkRefusal(`${action}: label holds no name. Nothing ran.`);
 	for (const name of ["parent", "status"] as const) if (!params[name]?.trim()) delete params[name];
 	return { params, items: [], texts: [params.title, params.body].filter((t) => t !== undefined) };
 }
@@ -129,8 +130,21 @@ export async function runEveryday(ttt: Ttt, { params, items }: Prepared, gate: G
 		case "list":
 			return list(ttt, params);
 		default: {
-			const stop = await askUnlessOwn(ttt, gate, "close", items.map((item) => item.id), items.map((item) => `${item.id}: ${item.message}`).join("\n\n"));
-			return stop ?? closeList(ttt, items);
+			// A ticket that cannot be read is left out, so its failure does not stop the others.
+			const readable: CloseItem[] = [];
+			const outside: (string | undefined)[] = [];
+			const unread: Record<string, unknown>[] = [];
+			for (const item of items) {
+				try {
+					outside.push(await whyOutside(ttt, gate.caps, item.id));
+					readable.push(item);
+				} catch (error) {
+					if (!(error instanceof TeamWorkRefusal)) throw error;
+					unread.push({ id: item.id, outcome: "failed", reason: error.message });
+				}
+			}
+			const stop = await askUnlessOwn(gate, "close", readable.map((item) => item.id), outside, readable.map((item) => `${item.id}: ${item.message}`).join("\n\n"));
+			return stop ?? closeList(ttt, readable, unread);
 		}
 	}
 }

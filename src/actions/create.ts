@@ -2,7 +2,7 @@
 
 import { text as nonempty } from "../around.ts";
 import { askUnlessOwn, type Gate } from "../own-project.ts";
-import { dataOf, isRecord, TeamWorkRefusal, type Ttt } from "../ttt.ts";
+import { dataOf, isRecord, TeamWorkRefusal, type Ttt, writing } from "../ttt.ts";
 import { todoSeed } from "./start.ts";
 import type { ActionResult } from "./types.ts";
 
@@ -25,13 +25,16 @@ async function currentUser(ttt: Ttt): Promise<string | undefined> {
 }
 
 export async function create(ttt: Ttt, p: CreateParams, gate: Gate): Promise<ActionResult> {
-	const stop = await askUnlessOwn(ttt, gate, "create", [], [p.title, p.body].filter(Boolean).join("\n\n"));
+	const stop = await askUnlessOwn(gate, "create", [], [], [p.title, p.body].filter(Boolean).join("\n\n"));
 	if (stop) return stop;
 	const named = p.assignee?.trim();
 	const assignee = named === "none" ? undefined : (named || (await currentUser(ttt)));
 	const flags = { title: p.title, description: p.body, assignee, label: p.label, priority: p.priority, parent: p.parent, status: p.status };
 	const args = Object.entries(flags).flatMap(([name, value]) => (value === undefined ? [] : [`--${name}=${value}`]));
-	const { ticket } = await dataOf(ttt, ["create", "--no-interactive", ...args], "create");
+	const { ticket } = await writing(
+		dataOf(ttt, ["create", "--no-interactive", ...args], "create"),
+		"The ticket may have been created: check with action=list (query: its title) before you create it again.",
+	);
 	if (!isRecord(ticket) || !nonempty(ticket.id)) throw new TeamWorkRefusal("ttt create returned no ticket id. Check the tracker before retrying.");
 	const id = String(ticket.id);
 	const url = nonempty(ticket.url) ?? "";

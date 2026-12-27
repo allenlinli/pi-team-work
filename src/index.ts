@@ -45,13 +45,12 @@ export type { TeamWorkParams } from "./params.ts";
 export const TOOL_NAME = "team_work";
 
 export const DESCRIPTION = [
-	"Work with tickets (GitHub, GitLab, Linear, Trello, local board) through ttt, in the current workspace. Use this instead of gh, glab or ttt for these steps; rarer ones go to ttt or gh.",
-	"No dialog in your own project: create opens a ticket and returns a todo seed (todo links an existing todo); comment posts body as a progress note; edit; close completes merged work, several at once with tickets, each with its own commit. A ticket in a work order closes alone, with mergedSha, from the copy that writes the order.",
-	"Read-only: show; list (search and filters, closed ones by status); next (free Todo tickets by priority); comments (one in full, or previews); attachments (downloads); claims (your stalled tickets); pickup (latest handoff and risk, checked against origin/<branch>, with a todo seed).",
-	"start claims a ticket when work begins and returns its handoff, comment previews and todo seed; keep the seed's metadata. If it was already yours, check the holders first. Never retry a refused claim. release returns an untaken ticket to Todo.",
-	"handoff passes unfinished work to someone else: only verified commits, tests you ran, review verdicts, blockers and one next step. declare posts a new risk. Both post only after the user confirms.",
-	"Never close tickets from a todo list or status board.",
-	"setup and labels take options as in the team-work skill, for the source the user chose, and ask before writing; tokenEnv is a variable's name, never a token. decline records that the user wants no ticket tracking; forget clears that.",
+	"Work with tickets (GitHub, GitLab, Linear, Trello, local board) through ttt, in the current workspace. Use this instead of gh, glab or ttt; rarer steps go to those.",
+	"No dialog in your own project: create opens a ticket and returns a todo seed (todo links an existing todo); comment posts body as a progress note; edit; close completes merged work. A ticket with its own commit goes in tickets, even one. A ticket in a work order closes alone, with mergedSha, from the copy that writes the order.",
+	"Read-only: show; list (search and filters); next (free Todo tickets by priority); comments (one in full, or previews); attachments (downloads); claims (your stalled tickets); pickup (latest handoff and risk, checked against origin/<branch>, with a todo seed).",
+	"start claims a ticket when work begins and returns its handoff, comments and todo seed; keep the seed's metadata. If it was already yours, check the holders first. Never retry a refused claim. release returns an untaken ticket to Todo.",
+	"handoff passes unfinished work to someone else: verified commits, tests you ran, review verdicts, blockers, one next step. declare posts a new risk. Both post only after the user confirms.",
+	"setup, labels, decline and forget manage tracking: read the team-work skill first.",
 ].join(" ");
 
 function required(params: TeamWorkParams, names: (keyof TeamWorkParams)[]): void {

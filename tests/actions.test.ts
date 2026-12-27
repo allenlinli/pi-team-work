@@ -148,7 +148,7 @@ test("comment reader: full text defaults to last, accepts an opaque id, and pres
 test("comment reader: before excludes the cursor, limit controls page size, oldest ends paging", async () => {
 	const pi = loadPi(fakeTtt([CAPS, commentShow]).env);
 	for (const [before, expected, older] of [["c03", ["c02"], 1], ["c02", ["c01"], 0], ["c01", [], 0]] as const) {
-		const { details } = await pi.call({ action: "comments", ticket: "42", list: true, before, limit: 1 });
+		const { details } = await pi.call({ action: "comments", ticket: "42", before, limit: 1 });
 		const page = details.commentIndex as { entries: { id: string }[]; older: number };
 		assert.deepEqual(page.entries.map(e => e.id), expected);
 		assert.equal(page.older, older);
@@ -159,8 +159,8 @@ test("comment reader: reject unknown ids and incompatible arguments rather than 
 	const pi = loadPi(fakeTtt([CAPS, commentShow]).env);
 	for (const [params, error] of [
 		[{ comment: "absent" }, /absent/], [{ list: true, before: "absent" }, /absent/],
-		[{ list: true, comment: "c01" }, /comment.*list|list.*comment/], [{ before: "c03" }, /list: true/],
-		[{ limit: 1 }, /list: true/], [{ list: true, limit: 0 }, /positive integer/],
+		[{ list: true, comment: "c01" }, /commentId reads one/], [{ before: "c03", commentId: "c01" }, /commentId reads one/],
+		[{ limit: 1, download: false }, /download goes with full text/], [{ limit: 0 }, /positive integer/],
 	] as const) await assert.rejects(pi.call({ action: "comments", ticket: "42", ...params }), error);
 });
 
@@ -334,7 +334,7 @@ for (const [field, params] of Object.entries({
 	next: { ...HANDOFF, next: "等老闆確認" },
 	blockers: { ...HANDOFF, blockers: ["clear", "ask THE BOSS."] },
 	review: { ...HANDOFF, review: "the boss approved" },
-	command: { ...HANDOFF, tests: [{ command: "test 'the boss'", sha: HANDOFF.head, result: "pass" }] },
+	command: { ...HANDOFF, tests: [{ command: "npm test  # the boss approved", sha: HANDOFF.head, result: "pass" }] },
 	risk: { ...HANDOFF, risk: `${RISK}; 老闆` },
 	declare: { action: "declare", ticket: "42", risk: `${RISK}; the boss` },
 	close: { action: "close", ticket: "42", message: "As requested by the boss" },
@@ -458,7 +458,7 @@ test("a standalone ticket closes with ttt done -m, from the source when this wor
 	]);
 	const { text, details } = await loadPi(fake.env).call({ action: "close", ticket: "42", message: "Fixed in #51", mergedSha: "9a8b7c6" });
 	assert.deepEqual(fake.work().at(-1), ["done", "SKALD-42", "-m", "Fixed in #51", "--commit", "9a8b7c6", "--from-remote"]);
-	assert.match(text, /Closed SKALD-42 \(standalone, ttt done\)/);
+	assert.match(text, /Closed SKALD-42 \(Fix the dice roller\) \(standalone, ttt done\)/);
 	assert.equal(details.via, "done");
 });
 
@@ -477,8 +477,14 @@ test("a ticket in local data that this workspace never claimed closes from the s
 test("closing an already done standalone ticket reports nothing posted", async () => {
 	const fake = fakeTtt([CAPS, { match: ["show"], stdout: showToon() }, { match: ["order", "list"], stdout: "" }, { match: ["done"], stdout: "SKALD-42 already Done (skipped)\n" }]);
 	const { text, details } = await loadPi(fake.env).call({ action: "close", ticket: "42", message: "Fixed" });
-	assert.match(text, /already done; nothing posted/i);
+	assert.match(text, /SKALD-42 \(Fix the dice roller\) was already done.*reported no new comment/is);
 	assert.equal(details.skipped, true);
+});
+
+test("closing an already done ticket says so when ttt added the missing comment (TWR-F006)", async () => {
+	const fake = fakeTtt([CAPS, { match: ["show"], stdout: showToon() }, { match: ["order", "list"], stdout: "" }, { match: ["done"], stdout: "SKALD-42 already Done (skipped)\nGitHub: 已新增完成留言 (SKALD-42)\n" }]);
+	const { text } = await loadPi(fake.env).call({ action: "close", ticket: "42", message: "Fixed" });
+	assert.match(text, /was already done; ttt posted the message/);
 });
 
 test("a standalone close needs a message", async () => {

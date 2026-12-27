@@ -39,15 +39,18 @@ test("only prompt.ts handles session events; only seam.ts answers the two pool r
 	}
 });
 
-test("the description fits 1,600 characters, 5,600 with the parameters, and names every action", () => {
+test("the description and the parameters fit 5,000 characters and name every action (TWR-F011)", () => {
 	const { tool } = loadPi({});
 	const schema = JSON.stringify(tool.parameters);
 	const size = tool.description.length + schema.length;
-	assert.ok(size <= 5600 && tool.description.length <= 1600, `team_work: ${tool.description.length} of ${size} characters`);
+	assert.ok(size <= 5000, `team_work: ${tool.description.length} of ${size} characters`);
 	for (const action of [...EVERYDAY_ACTIONS, ...TICKET_ACTIONS, ...PROJECT_ACTIONS]) assert.match(tool.description, new RegExp(`\\b${action}\\b`));
-	assert.match(tool.description, /decline.*user wants no ticket tracking/);
-	assert.match(tool.description, /source the user chose/);
-	assert.match(tool.description, /tokenEnv.*variable/);
+	const field = (name: string) => String(((tool.parameters as unknown as { properties: Record<string, { description?: string }> }).properties[name] ?? {}).description);
+	assert.match(tool.description, /setup, labels, decline.*team-work skill/);
+	assert.match(tool.description, /its own commit goes in tickets, even one/);
+	assert.match(field("status"), /Linear Done.*GitHub Closed/);
+	assert.match(field("assignee"), /Linear.*email/);
+	assert.match(field("label"), /all/);
 	assert.match(schema, /"repos"/);
 	assert.match(schema, /"options"/);
 	assert.doesNotMatch(schema, /"tokenEnv"|"createLabels"|"role"/);

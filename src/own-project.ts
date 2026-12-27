@@ -1,16 +1,16 @@
 /**
  * Which writes need no confirmation: those to the project the workspace is
  * configured for, by a user who set that workspace up. A forge workspace
- * reaches one repository only, so a ticket of another is refused. A Trello key
- * reaches every board of its user: a card this workspace never synced is
- * asked about, and so is any write in shared settings the user never confirmed
- * as their own.
+ * reaches one repository only, so a ticket of another is refused. A Linear or
+ * Trello key reaches more than the workspace: a Linear ticket of a team it
+ * does not configure and a card it never synced are asked about, and so is any
+ * write in shared settings the user never confirmed as their own.
  */
 
 import type { Confirmer } from "./actions/handoff.ts";
 import type { ActionResult } from "./actions/types.ts";
 import { type Capabilities, TeamWorkRefusal, type Ttt } from "./ttt.ts";
-import { readTicket } from "./ticket.ts";
+import { named, readTicket } from "./ticket.ts";
 
 export interface Gate {
 	caps: Capabilities;
@@ -38,19 +38,24 @@ export function refuseElsewhere(caps: Capabilities, tickets: readonly (string | 
 	}
 }
 
+/** Why the ticket may be outside the workspace's own project; undefined when it is inside. */
+export async function whyOutside(ttt: Ttt, caps: Capabilities, ticket: string): Promise<string | undefined> {
+	const source = caps.workspace?.source;
+	if (source !== "trello" && source !== "linear") return undefined;
+	const { id, title, url, localStatus, teamConfigured } = (await readTicket(ttt, ticket)).ticket;
+	if (source === "trello") return localStatus ? undefined : `${named(id, title)} is not in this workspace's synced cards, so it may be on another board: ${url}`;
+	if (teamConfigured) return undefined;
+	return `${named(id, title)} ${teamConfigured === false ? "belongs to a Linear team this workspace does not configure" : `may belong to another Linear team: ttt ${caps.ttt} does not say, 4.4.0 does`}: ${url}`;
+}
+
 /**
  * undefined when the write may go ahead: it stays in the user's own project,
  * or the user said yes. Otherwise the reply that says nothing was posted.
+ * `outside` holds what whyOutside found.
  */
-export async function askUnlessOwn(ttt: Ttt, gate: Gate, action: string, tickets: readonly string[], preview: string): Promise<ActionResult | undefined> {
-	const why: string[] = [];
-	if (await gate.personalMissing()) why.push("This project's settings come from the shared .ttt/project.toon, and you have not set up your own account here.");
-	if (gate.caps.workspace?.source === "trello") {
-		for (const ticket of tickets) {
-			const { ticket: card } = await readTicket(ttt, ticket);
-			if (!card.localStatus) why.push(`${card.id} (${card.title}) is not in this workspace's synced cards, so it may be on another board: ${card.url}`);
-		}
-	}
+export async function askUnlessOwn(gate: Gate, action: string, tickets: readonly string[], outside: readonly (string | undefined)[], preview: string): Promise<ActionResult | undefined> {
+	const why = outside.filter((reason) => reason !== undefined);
+	if (await gate.personalMissing()) why.unshift("This project's settings come from the shared .ttt/project.toon, and you have not set up your own account here.");
 	if (!why.length) return undefined;
 	const details = { action, posted: false, ...(tickets.length ? { tickets } : {}) };
 	if (!gate.ui.hasUI) {

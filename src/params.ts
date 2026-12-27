@@ -15,7 +15,7 @@ export const BIND_ROLES = ["in-progress", "in-review", "canceled"] as const;
 
 const TestRun = Type.Object({
 	command: Type.String({ description: "As it ran, with its filter." }),
-	sha: Type.String({ description: "The commit it ran on." }),
+	sha: Type.String(),
 	result: StringEnum(["pass", "fail"] as const),
 });
 
@@ -36,38 +36,37 @@ const CloseTicket = Type.Object({
 export const Params = Type.Object({
 	action: StringEnum([...EVERYDAY_ACTIONS, ...TICKET_ACTIONS, ...PROJECT_ACTIONS]),
 	ticket: Type.Optional(Type.String({ description: "KEY-42, 42, owner/repo#42 or URL." })),
-	title: Type.Optional(Type.String({ description: "create, edit." })),
-	body: Type.Optional(Type.String({ description: "comment: what to post. create, edit: the description." })),
+	title: Type.Optional(Type.String()),
+	body: Type.Optional(Type.String({ description: "The comment, or the ticket's description." })),
 	bodyFile: Type.Optional(Type.String({ description: "A file instead of body." })),
-	label: Type.Optional(Type.String({ description: "create, edit (replaces all), list: names, comma-separated." })),
-	priority: Type.Optional(Type.Integer({ minimum: 0, maximum: 4, description: "create, edit, list: 1 urgent to 4 low, 0 none." })),
-	status: Type.Optional(Type.String({ description: "create: one status. list: names, comma-separated." })),
-	assignee: Type.Optional(Type.String({ description: "create: a ttt user key or none (default you). list: a name, any or unassigned." })),
+	label: Type.Optional(Type.String({ description: "Names, comma-separated. edit replaces all; list needs all to match." })),
+	priority: Type.Optional(Type.Integer({ minimum: 0, maximum: 4, description: "1 urgent to 4 low, 0 none." })),
+	status: Type.Optional(Type.String({ description: "The tracker's own names (Linear Done, GitHub Closed). create: one. list: several, comma-separated; default every open one." })),
+	assignee: Type.Optional(Type.String({ description: "create: a ttt user key or none (default you). list: a login (Linear: email), any or unassigned." })),
 	parent: Type.Optional(Type.String({ description: "create: a ticket." })),
-	todo: Type.Optional(Type.Integer({ description: "create: your todo's id, to link." })),
+	todo: Type.Optional(Type.Integer({ description: "create: your todo to link." })),
 	query: Type.Optional(Type.String({ description: "list: search text." })),
-	tickets: Type.Optional(Type.Array(CloseTicket, { minItems: 1, description: "close: several, each with its message or messageFile." })),
-	message: Type.Optional(Type.String({ description: "close with ticket: the completion comment." })),
-	mergedSha: Type.Optional(Type.String({ description: "close with ticket: the merge commit; required in a work order." })),
-	limit: Type.Optional(Type.Integer({ minimum: 1, description: "next, comments (default 10), list (20)." })),
+	tickets: Type.Optional(Type.Array(CloseTicket, { description: "close: each with its message or messageFile." })),
+	message: Type.Optional(Type.String({ description: "close with ticket: its completion comment." })),
+	mergedSha: Type.Optional(Type.String({ description: "close with ticket: the work order's merge commit." })),
+	limit: Type.Optional(Type.Integer({ minimum: 1, description: "next, comments (10), list (20)." })),
 	repos: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1, description: "next: workspace folders (default: here)." })),
 	commentId: Type.Optional(Type.String({ description: "comments: the one to read; default last." })),
-	list: Type.Optional(Type.Boolean({ description: "comments: previews instead of one in full." })),
-	before: Type.Optional(Type.String({ description: "comments with list: start after this id, newest first." })),
-	download: Type.Optional(Type.Boolean({ description: "comments: false skips attachments." })),
-	order: Type.Optional(Type.String({ description: "start: `auto` or a work order to join. handoff: the one holding the ticket." })),
+	before: Type.Optional(Type.String({ description: "comments: previews older than this id; limit alone previews the newest." })),
+	download: Type.Optional(Type.Boolean({ description: "false skips attachments." })),
+	order: Type.Optional(Type.String({ description: "start: `auto` or a work order to join. handoff: the ticket's." })),
 	project: Type.Optional(Type.String({ description: "start: the project for order `auto`." })),
-	branch: Type.Optional(Type.String({ description: "handoff: the branch, pushed to origin." })),
-	head: Type.Optional(Type.String({ description: "handoff: the sha origin/<branch> holds." })),
-	risk: Type.Optional(Type.String({ description: "declare, handoff: <light|medium|heavy> @ <sha40> | scope: <who and what changes, up to 160 characters> | signals: <1–6, up to 80 characters each, separated by ; >." })),
+	branch: Type.Optional(Type.String({ description: "handoff: pushed to origin." })),
+	head: Type.Optional(Type.String({ description: "The sha origin/<branch> holds." })),
+	risk: Type.Optional(Type.String({ description: "declare, handoff: <light|medium|heavy> @ <sha40> | scope: <who and what, to 160 characters> | signals: <1–6, to 80 each, split by ;>." })),
 	next: Type.Optional(Type.String({ description: "handoff: the one next step, on one line." })),
-	reviewedHead: Type.Optional(Type.String({ description: "handoff: the head the review saw; goes with review." })),
-	review: Type.Optional(Type.String({ description: 'handoff: the verdict, e.g. "P0/P1=0"; goes with reviewedHead.' })),
-	tests: Type.Optional(Type.Array(TestRun, { description: "handoff: your runs on the head or an ancestor." })),
-	blockers: Type.Optional(Type.Array(Type.String(), { description: "handoff: one line each." })),
-	pr: Type.Optional(Type.Integer({ description: "handoff: the branch's open pull request." })),
-	release: Type.Optional(Type.Boolean({ description: "handoff: give up your claim for another user." })),
-	options: Type.Optional(Type.Object({}, { additionalProperties: true, description: "setup or labels fields; see the team-work skill. Never pass token values." })),
+	reviewedHead: Type.Optional(Type.String({ description: "The head the review saw." })),
+	review: Type.Optional(Type.String({ description: 'Its verdict, e.g. "P0/P1=0".' })),
+	tests: Type.Optional(Type.Array(TestRun, { description: "handoff: your runs, on the head or an ancestor." })),
+	blockers: Type.Optional(Type.Array(Type.String(), { description: "One line each." })),
+	pr: Type.Optional(Type.Integer({ description: "The branch's open pull request." })),
+	release: Type.Optional(Type.Boolean({ description: "handoff: give up your claim." })),
+	options: Type.Optional(Type.Object({}, { additionalProperties: true, description: "setup, labels: fields in the team-work skill. Never a token value." })),
 });
 
 // Checked on use, not sent to the model on every turn.
@@ -145,6 +144,7 @@ export interface TeamWorkParams extends ProjectOptions {
 	commentId?: string;
 	/** The name of `commentId` before 0.10; still read, no longer in the schema. */
 	comment?: string;
+	/** Previews; `before` or `limit` means it too. Still read, no longer in the schema. */
 	list?: boolean;
 	before?: string;
 	limit?: number;

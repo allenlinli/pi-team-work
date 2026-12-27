@@ -35,27 +35,29 @@ export async function list(ttt: Ttt, p: ListParams): Promise<ActionResult> {
 	};
 	const limit = p.limit ?? DEFAULT_LIMIT;
 	if (!Number.isSafeInteger(limit) || limit < 1) throw new TeamWorkRefusal("list: limit must be a positive integer.");
+	const anyStatus = Boolean(p.status?.trim() || p.query?.trim());
 	const args = [
 		"show", "--remote", "--any-cycle", "--limit", String(limit),
 		...filter("query", "--query"), ...filter("status", "--status"), ...filter("label", "--label"), ...filter("assignee", "--user"),
 		...(p.priority !== undefined ? ["--priority", String(p.priority)] : []),
+		...(anyStatus ? [] : ["--open"]),
 	];
 	const data = await dataOf(ttt, args, "show");
 	if (!Array.isArray(data.tickets)) throw new TeamWorkRefusal("ttt show returned no list this package can read.");
+	const unmatched = Array.isArray(data.unmatched) ? data.unmatched.map((n) => oneLine(n, 1000)).filter(Boolean) : [];
+	if (unmatched.length) throw new TeamWorkRefusal(`list: ${unmatched.join("\n")}\nA list with that filter would look empty or miss tickets, so none is shown. Correct it and call again.`);
 	const tickets = data.tickets.filter(isRecord).map(row);
-	// ttt's own defaults: a text search looks at everyone's tickets, any other list at yours, in the statuses it syncs.
+	// ttt's own defaults: a text search looks at everyone's tickets, any other list at yours.
 	const scope = [
 		p.assignee?.trim() ? `assignee ${p.assignee.trim()}` : p.query?.trim() ? "anyone's" : "assigned to you (assignee: any for everyone's)",
-		...(p.status?.trim() || p.query?.trim() ? [] : ["open work only (pass status for closed ones)"]),
+		...(anyStatus ? [] : ["every open status (pass status for closed ones)"]),
 	].join("; ");
-	const notes = Array.isArray(data.unmatched) ? data.unmatched.map((n) => oneLine(n, 1000)).filter(Boolean) : [];
 	return {
 		text: [
 			`${tickets.length ? `${tickets.length} ticket${tickets.length === 1 ? "" : "s"}` : "No tickets"}, ${scope}.`,
 			...tickets.map((t) => [t.id, t.status, ...("priority" in t ? [`P${t.priority}`] : []), t.assignees.join(", ") || "nobody", t.title, ...(t.labels.length ? [t.labels.join(", ")] : [])].join(" | ")),
-			...notes,
 			...(data.truncated === true ? ["More tickets match: raise limit or narrow the filters."] : []),
 		].join("\n"),
-		details: { action: "list", tickets, truncated: data.truncated === true, ...(notes.length ? { unmatched: notes } : {}) },
+		details: { action: "list", tickets, truncated: data.truncated === true },
 	};
 }
