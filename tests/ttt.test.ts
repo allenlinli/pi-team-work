@@ -66,6 +66,7 @@ test("neither a failed git command nor a parsed remote shows the credential of a
 	assert.equal(outputOf({ code: 1, stdout: "", stderr: mail }), mail);
 	for (const url of [
 		"https://oauth2:FAKE-TOKEN%40gitlab.com/o/r.git", "https://u:a/FAKE-TOKEN@gitlab.com/o/r.git", "https://u:1/FAKE-TOKEN@gitlab.com/o/r.git", "https://FAKE-TOKEN/@gitlab.com/o/r.git",
+		"https://u:pa'FAKE-TOKEN@gitlab.com/o/r.git", 'https://u:pa"FAKE-TOKEN@gitlab.com/o/r.git',
 		"https://gitlab.com/o/r.git?private_token=FAKE-TOKEN", "https://u:p@FAKE-TOKEN%40gitlab.com/o/r.git?private_token=FAKE-TOKEN",
 	]) {
 		for (const quote of ["'", '"', ""]) {

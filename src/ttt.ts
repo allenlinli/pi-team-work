@@ -104,6 +104,8 @@ const bareUrl = (_url: string, scheme: string, rest: string) =>
 export function outputOf(result: RunResult): string {
 	const text = (result.stderr.trim() || result.stdout.trim())
 		.replace(/^Error:\s*/, "")
+		// A quote may stand in a password, and ends the URL below.
+		.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, "$1")
 		.replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^\s'"`]*)/gi, bareUrl);
 	return text || `exit ${result.code}`;
 }
