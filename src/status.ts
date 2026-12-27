@@ -153,6 +153,22 @@ export function currentUserNames(paths: TttPaths): string[] {
 	return isRecord(entry) ? ["id", "email", "login", "displayName"].flatMap((field) => str(entry[field])?.toLowerCase() ?? []) : [];
 }
 
+/** Listing uses all configured accounts, unlike writes that require one person. */
+export function listingNames(paths: TttPaths, current: unknown): string[] | undefined {
+	const keys = Array.isArray(current) ? current : [current];
+	const users = readToon(paths.config)?.users;
+	if (!keys.length || !isRecord(users)) return undefined;
+	const names = new Set<string>();
+	for (const key of keys) {
+		const entry = typeof key === "string" ? users[key] : undefined;
+		if (!isRecord(entry)) return undefined;
+		const values = ["id", "email", "login", "displayName"].flatMap(field => str(entry[field])?.toLowerCase() ?? []);
+		if (!values.length) return undefined;
+		for (const value of values) names.add(value);
+	}
+	return [...names];
+}
+
 /** Where the workspace `dir`'s files are; without one, the legacy layout. */
 export type PathsLookup = (dir: string) => Promise<TttPaths>;
 

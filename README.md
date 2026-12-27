@@ -7,7 +7,7 @@ pi-team-work gives [pi](https://pi.dev) a `team_work` tool for working with GitH
 ## Install
 
 ```bash
-npm install -g team-toon-tack@latest
+npm install -g team-toon-tack@^4.3.0
 pi install npm:pi-team-work
 ```
 
@@ -53,18 +53,25 @@ Name people in ticket comments by their tracker display name (login on GitHub an
 ## Find the next ticket
 
 `team_work {"action":"next","limit":10}` reads all cycles in the current ttt workspace.
-Pass `repos` as a list of workspace folders to rank them together.
+Pass `repos` as a list of workspace folders to rank them together (`~` expands to your home folder).
+Each workspace contributes its first team and first Todo status.
+The reply names other teams and statuses it did not read.
+A ticket shared by several repositories appears once, after checks in all of them.
 It starts with urgent and high, adds medium if needed, then low and unprioritized tickets.
 Within each priority, earlier due dates come first, undated tickets last, and ties go to the oldest ticket.
 The default limit is 10.
 
 Only your tickets and unassigned ones qualify.
-The reply counts other people's tickets and explains nearby exclusions: open children, blockers, a branch naming the ticket at origin or in a submodule, or work held or listed in pi-straw-boss on this computer.
-It checks the dependency fields the source supplies and reads remote branch names without fetching.
-It names failed checks and leaves out affected tickets, including an incomplete list from ttt.
-Without pi-straw-boss, it reports that holders are unknown.
+On Trello, `next` asks for unassigned cards only because the list does not identify card members.
+The reply counts other people's tickets and explains nearby exclusions: open children, blockers, a matching remote branch in the workspace or a submodule, or a holder or pending list in pi-straw-boss on this computer.
+A child stays eligible if someone holds its parent; the reply names the parent and any holder it finds.
+`next` reads branch names without fetching and reports a missing remote separately from a failed lookup.
+It names missing dependency fields and leaves out local tickets with unknown dependencies.
+It also leaves out tickets affected by failed checks or incomplete lists.
+Without pi-straw-boss, the reply lists candidates but marks holders as unknown.
+The call has 10 seconds and at most 60 local holder checks, including parents.
 It does not ask other devices or claim anything.
-`ttt capabilities --toon` must list `list-fields`.
+`next` requires ttt 4.3.0 or later with `list-fields` in `ttt capabilities --toon`.
 
 ## Tickets that stand still
 

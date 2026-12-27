@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { createTeamWork } from "../src/index.ts";
 import { dailySync } from "../src/daily-sync.ts";
 import { DAY, FEATURES, NOW, world } from "./claims-world.ts";
 
 void createTeamWork;
 const syncs = (w: ReturnType<typeof world>) => w.calls.filter((c) => c[0] === "sync");
-const settled = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
 const MP1 = { id: "MP-1", status: "In Progress" };
 
 test("claims syncs before it looks, once a day for a project on this device, and never pushes", async () => {
@@ -20,10 +20,11 @@ test("claims syncs before it looks, once a day for a project on this device, and
 test("start and pickup do not wait for it", async () => {
 	const w = world({ tickets: [MP1] });
 	await w.call({ action: "pickup", ticket: "MP-1" });
-	await settled();
+	// Project lookup runs git in the background; event-loop turns are not a clock for it.
+	const deadline = performance.now() + 5_000;
+	while (!syncs(w).length && performance.now() < deadline) await delay(10);
 	assert.equal(syncs(w).length, 1);
 	await w.call({ action: "start", ticket: "MP-1" });
-	await settled();
 	assert.equal(syncs(w).length, 1);
 });
 

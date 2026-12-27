@@ -1,67 +1,105 @@
-/** A live shortlist, not a claim. ttt owns pagination; a cut tier cannot establish the order. */
+/** Rank whole ttt tiers, then check only as many candidates as the caller can use. */
 import { basename } from "node:path";
 import { branchNames, each, fold, isAbort, oneLine, record, text } from "../around.ts";
 import { remoteBranches } from "../branches.ts";
+import { parsePaths } from "../paths.ts";
 import { describeRow, holds, type Sb } from "../sb.ts";
+import { listingNames } from "../status.ts";
 import { isPriority } from "../ticket.ts";
 import { dataOf, TeamWorkRefusal, type Ttt } from "../ttt.ts";
-import { statusNames } from "./claims.ts";
+import { scopeOf, statusNames } from "./claims.ts";
 import type { ActionResult } from "./types.ts";
 
+export const NEXT_MS = 10_000;
+const MAX_ASKS = 60, WIDTH = 6, REASONS = 10;
 const PRIORITIES = ["none", "urgent", "high", "medium", "low"];
 const TIERS = ["urgent,high", "medium", "low,none"];
 
 export interface NextWorkspace {
 	ttt: Ttt;
 	top: string;
+	source: string;
+	project?: string;
 	sb?: Sb;
-	names: string[];
 }
 interface Board extends NextWorkspace {
 	todo: string;
+	key: string;
+	names?: string[];
 	branches?: string[];
 	failed?: boolean;
 }
 interface Candidate {
-	board: Board;
+	boards: Board[];
 	id: string;
 	title: string;
 	priority: number;
 	due?: string;
 	created: number;
+	parent?: string;
 	other?: string;
 	reason?: string;
 	unknown?: string;
+	context?: string;
 }
+const repo = (b: NextWorkspace) => oneLine(basename(b.ttt.cwd), 64);
+const validId = (id: unknown): id is string => !!text(id) && !/^-|[\s\p{Cc}\p{Cf}]/u.test(String(id));
 
-/** The same rule as the pool: unassigned or one of the current user's identities. */
-function assignedElsewhere(t: Record<string, unknown>, names: string[]): string | undefined {
+/** A missing identity never proves the assignee is someone else. */
+function assignment(t: Record<string, unknown>, board: Board): Pick<Candidate, "other" | "unknown"> {
 	const { assignees: all = [] } = t;
 	if (!Array.isArray(all) || all.some(a => !text(a)) || (t.assignee !== undefined && !text(t.assignee))) throw new Error("invalid assignee");
 	const assigned: string[] = t.assignee ? [String(t.assignee), ...all] : all;
-	return assigned.some(a => names.includes(fold(a))) ? undefined : assigned[0];
+	if (!assigned.length) return {};
+	if (!board.names) return { unknown: "current user not known" };
+	return assigned.some(a => board.names!.includes(fold(a))) ? {} : { other: assigned[0] };
 }
 
-async function tier(board: Board, priorities: string): Promise<Candidate[]> {
-	const data = await dataOf(board.ttt, ["show", "--remote", "--any-cycle", "--user", "any", "--status", board.todo, "--priority", priorities], "show");
+async function boardOf(workspace: NextWorkspace, notes: Set<string>): Promise<Board> {
+	const { ttt, source } = workspace;
+	const config = await dataOf(ttt, ["config", "show"], "config show");
+	const { todo } = statusNames(config);
+	if (!todo) throw new TeamWorkRefusal("no Todo status configured");
+	const statuses = record(config.statusTransitions).todo;
+	const skipped = Array.isArray(statuses) ? statuses.slice(1).map(s => oneLine(s, 40)) : [];
+	const scope = scopeOf(config);
+	if (scope || skipped.length) notes.add(`${repo(workspace)}: ${oneLine(todo, 40)}${scope}${skipped.length ? ` (not read: ${skipped.join(", ")})` : ""}`);
+	const team = source === "linear" ? config.team : workspace.project ?? config.team;
+	const key = JSON.stringify([source, source === "local" ? workspace.top : fold(text(team) ?? "")]);
+	if (source === "trello") {
+		notes.add(`Trello: unassigned cards only (${repo(workspace)}).`);
+		return { ...workspace, key, todo };
+	}
+	// list-fields implies config paths. Do not use the prompt's sticky fallback on a failed probe.
+	const run = await ttt.run(["config", "paths", "--json"]);
+	const paths = run.code === 0 ? parsePaths(run.stdout) : undefined;
+	const names = paths ? listingNames(paths, config.currentUser) : undefined;
+	if (!names) notes.add(`${repo(workspace)}: current user not known (ttt config${paths ? "" : " paths"}); incomplete.`);
+	return { ...workspace, key, todo, names };
+}
+
+async function tier(board: Board, priorities: string, notes: Set<string>): Promise<Candidate[]> {
+	const user = board.source === "trello" ? "unassigned" : "any";
+	const data = await dataOf(board.ttt, ["show", "--remote", "--any-cycle", "--user", user, "--status", board.todo, "--priority", priorities], "show");
 	if (data.truncated === true) throw new Error(`truncated ${priorities} list; order or dependencies incomplete`);
 	if (data.truncated !== false || !Array.isArray(data.tickets) || data.count !== data.tickets.length || data.remote === false) throw new Error("incomplete list");
 	const found: Candidate[] = [], wanted = priorities.split(",");
 	for (const value of data.tickets) {
-		const t = record(value), id = text(t.id), priority = t.priority;
-		if (!id || /^-|[\s\p{Cc}\p{Cf}]/u.test(id) || !text(t.status) || !isPriority(priority)) throw new Error("invalid ticket");
-		// ttt's --status can match a substring. Do not pick up another workflow state.
-		if (t.status !== board.todo || !wanted.includes(PRIORITIES[priority]!)) continue;
+		const t = record(value), id = t.id, priority = t.priority, status = text(t.status);
+		if (!validId(id) || !status || !isPriority(priority)) throw new Error("invalid ticket");
+		if (fold(status) !== fold(board.todo) || !wanted.includes(PRIORITIES[priority]!)) continue;
 		const { children = [], blockers = [] } = t;
 		if (!Array.isArray(children) || !Array.isArray(blockers)) throw new Error(`invalid dependencies for ${id}`);
-		const parent = children.some(c => !["completed", "canceled"].includes(String(record(c).statusType)));
-		const created = Date.parse(String(t.createdAt)), due = text(t.dueDate);
+		if (t.blockers === undefined) notes.add(`Blockers not known: ${repo(board)}`);
+		if (t.children === undefined) notes.add(`Children not known: ${repo(board)}`);
+		const open = children.some(c => !["completed", "canceled"].includes(String(record(c).statusType)));
+		const created = Date.parse(String(t.createdAt)), due = text(t.dueDate), parent = t.parentIssueId;
+		if (parent !== undefined && !validId(parent)) throw new Error(`invalid parent for ${id}`);
 		if (due && (!/^\d{4}-\d{2}-\d{2}(?:T\S+)?$/.test(due) || !Number.isFinite(Date.parse(due)))) throw new Error(`invalid due date for ${id}`);
-		found.push({
-			board, id, priority, title: oneLine(t.title, 44), due, created: Number.isFinite(created) ? created : Infinity,
-			other: assignedElsewhere(t, board.names),
-			reason: parent ? "has open sub-tickets" : blockers.length ? `blocked by ${oneLine(blockers.join(", "), 80)}` : undefined,
-		});
+		const owner = assignment(t, board);
+		if (board.source === "local" && (t.children === undefined || t.blockers === undefined)) owner.unknown = "local dependencies not known";
+		found.push({ boards: [board], id, priority, title: oneLine(t.title, 44), due, parent, created: Number.isFinite(created) ? created : Infinity,
+			...owner, reason: open ? "has open sub-tickets" : blockers.length ? `blocked by ${oneLine(blockers.join(", "), 80)}` : undefined });
 	}
 	return found;
 }
@@ -71,97 +109,176 @@ function compare(a: Candidate, b: Candidate): number {
 	return (a.priority || 5) - (b.priority || 5) || due(a) - due(b) || a.created - b.created || a.id.localeCompare(b.id);
 }
 
-async function checkHolders(candidates: Candidate[], now: () => number): Promise<void> {
-	await each(candidates, 6, async t => {
-		if (!t.board.sb) return;
-		const owners = await t.board.sb.here(t.id);
-		if (!owners) t.unknown = "sb owner failed";
-		else if (owners.gaps.length) t.unknown = `sb could not read ${owners.gaps.join(", ")}`;
-		else {
-			const holder = owners.rows.find(row => holds(row, now()));
-			if (holder) t.reason = describeRow(holder);
+/** A team may span several repositories. A failed list cannot rule out a shared ticket. */
+function merge(rows: Candidate[], boards: Board[]): Candidate[] {
+	const unique = new Map<string, Candidate>();
+	for (const t of rows) {
+		const board = t.boards[0]!, key = `${board.key}:${fold(t.id)}`, existing = unique.get(key);
+		if (!existing) {
+			t.boards = [board, ...boards.filter(b => b !== board && b.key === board.key)];
+			unique.set(key, t);
+		} else {
+			existing.reason ??= t.reason;
+			existing.unknown ??= t.unknown;
+			existing.parent ??= t.parent;
+			if (existing.other !== t.other) existing.unknown = "assignee differs across workspaces";
 		}
-	});
+	}
+	return [...unique.values()].sort(compare);
 }
 
-export async function next(workspaces: NextWorkspace[], limit: number, now: () => number): Promise<ActionResult> {
-	const problems: string[] = [], boards: Board[] = [], free: Candidate[] = [], left: string[] = [], searched: string[] = [];
-	const urgent = new Map<string, number>(), others = new Map<string, number>(), unknown: string[] = [];
-	const repo = (b: NextWorkspace) => oneLine(basename(b.ttt.cwd), 64);
-	const label = (t: Candidate) => workspaces.length > 1 ? ` (${repo(t.board)})` : "";
-	function failed(b: NextWorkspace, source: string, error: unknown) {
-		if (isAbort(error)) throw error;
-		problems.push(`${repo(b)}: ${source}: ${oneLine(error instanceof Error ? error.message : "failed", 160)}`);
+function branchFor(t: Candidate, id: string): string | undefined {
+	const number = /(?:^|[-#])(\d+)$/.exec(id)?.[1];
+	const forgePart = number && new RegExp(`(?:^|/)${number}-`);
+	for (const board of t.boards) {
+		const forge = board.source === "github" || board.source === "gitlab";
+		const branch = board.branches?.find(name => branchNames(name, id) || (forge && forgePart && forgePart.test(name)));
+		if (branch) return `branch ${oneLine(branch, 100)}`;
 	}
+	return undefined;
+}
+
+interface Check { held?: string; unknown?: string }
+/** Share a parent's answer across siblings. Every process, including parent checks, spends one slot. */
+function ownerLook(now: () => number, deadline: AbortSignal) {
+	const cache = new Map<string, Promise<Check>>();
+	let failures = 0;
+	const stopped = () => deadline.aborted || cache.size >= MAX_ASKS || failures >= WIDTH;
+	async function ask(board: Board, id: string): Promise<Check> {
+		if (!board.sb) return {};
+		const owners = await board.sb.here(id);
+		if (!owners) { failures++; return { unknown: "sb owner failed" }; }
+		if (owners.gaps.length) return { unknown: `sb could not read ${owners.gaps.join(", ")}` };
+		const holder = owners.rows.find(row => holds(row, now()));
+		return holder ? { held: describeRow(holder) } : {};
+	}
+	async function check(t: Candidate, id: string): Promise<Check> {
+		for (const b of t.boards) {
+			if (!b.sb) continue;
+			const key = `${b.ttt.cwd}\0${fold(id)}`;
+			let answer = cache.get(key);
+			if (!answer) {
+				if (stopped()) return { unknown: `sb not asked: ${id} (${repo(b)})` };
+				answer = ask(b, id);
+				cache.set(key, answer);
+			}
+			const result = await answer;
+			if (result.held || result.unknown) return result;
+		}
+		return {};
+	}
+	return { check, stopped };
+}
+
+export async function next(workspaces: NextWorkspace[], limit: number, now: () => number, deadline: AbortSignal, signal?: AbortSignal): Promise<ActionResult> {
+	const problems: string[] = [], notes = new Set<string>(), free: Candidate[] = [], left: string[] = [], searched: string[] = [], unknown: string[] = [];
+	const urgent = new Map<string, number>(), others = new Map<string, number>(), assignedRows: Candidate[] = [];
+	const lookup = ownerLook(now, deadline);
+	const label = (t: Candidate) => workspaces.length > 1 ? ` (${repo(t.boards[0]!)})` : "";
+	function failed(b: NextWorkspace, source: string, error: unknown) {
+		signal?.throwIfAborted();
+		if (isAbort(error) && !deadline.aborted) throw error;
+		problems.push(`${repo(b)}: ${source}: ${oneLine(error instanceof Error ? error.message : "failed", 160)}; tickets not known`);
+	}
+	const boards: Board[] = [], unread = new Set<string>();
 	for (const workspace of workspaces) {
-		try {
-			const config = await dataOf(workspace.ttt, ["config", "show"], "config show");
-			const { todo } = statusNames(config);
-			if (!todo) throw new TeamWorkRefusal("no Todo status configured");
-			boards.push({ ...workspace, todo });
-		} catch (error) { failed(workspace, "ttt config show", error); }
+		try { boards.push(await boardOf(workspace, notes)); }
+		catch (error) { unread.add(workspace.source); failed(workspace, "ttt config", error); }
 	}
 	let count = 0;
 	for (const priorities of TIERS) {
-		const active = boards.filter(b => !b.failed);
-		if (!active.length || free.length >= limit) break;
+		const active = boards.filter(b => !b.failed && !unread.has(b.source));
+		if (!active.length || free.length >= limit || lookup.stopped()) break;
 		searched.push(...priorities.split(","));
 		const pages = await each(active, 4, async b => {
-			try { return await tier(b, priorities); }
+			try { return await tier(b, priorities, notes); }
 			catch (error) { b.failed = true; failed(b, "ttt show", error); return []; }
 		});
-		const rows = pages.flat().sort(compare);
+		const rows = merge(pages.flat(), boards);
 		count += rows.length;
-		const eligible = rows.filter(t => !t.other);
+		const candidates: Candidate[] = [];
 		for (const t of rows) {
-			if (!t.other) continue;
-			// Keep the urgent breakdown; the other priorities can have hundreds of assignees.
-			const counts = t.priority === 1 ? urgent : others;
-			const key = t.priority === 1 ? t.other : PRIORITIES[t.priority]!;
-			counts.set(key, (counts.get(key) ?? 0) + 1);
+			if (t.boards.some(b => b.failed)) t.unknown = "team list not known";
+			if (t.unknown || !t.other) { candidates.push(t); continue; }
+			assignedRows.push(t);
 		}
-		const candidates = eligible.filter(t => !t.reason);
-		const needed = [...new Set(candidates.map(t => t.board))].filter(b => !b.branches);
-		await Promise.all([
-			checkHolders(candidates, now),
-			each(needed, 4, async b => {
-				try { b.branches = await remoteBranches(b.ttt, b.top); }
-				catch (error) { b.failed = true; failed(b, "git", error); }
-			}),
-		]);
-		// If sb gave no usable answer at all, do not fan out another tier of requests.
-		if (candidates.length && candidates.every(t => t.unknown === "sb owner failed")) {
-			problems.push(`sb owner failed for all ${candidates.length} candidates in ${priorities}.`);
-			break;
-		}
-		for (const t of eligible) {
-			if (t.unknown) {
-				unknown.push(`${t.id}${label(t)} ${t.unknown}`);
-				continue;
+		const needed = [...new Set(candidates.filter(t => !t.unknown && !t.reason).flatMap(t => t.boards))].filter(b => !b.branches);
+		const branches = each(needed, 4, async b => {
+			try {
+				const heads = await remoteBranches(b.ttt, b.top);
+				if (!heads) notes.add(`Branches: no remote (${repo(b)})`);
+				b.branches = heads ?? [];
+			} catch (error) { b.failed = true; failed(b, "git", error); }
+		});
+		let index = 0;
+		while (index < candidates.length && free.length < limit) {
+			if (lookup.stopped()) {
+				const rest = candidates.slice(index).filter(t => !t.reason && !t.unknown);
+				if (rest.length) problems.push(`sb not asked: ${rest.map(t => t.id).join(", ")}; holders not known`);
+				break;
 			}
-			if (t.board.failed || free.length >= limit) continue;
-			const branch = t.board.branches?.find(name => branchNames(name, t.id));
-			const reason = t.reason ?? (branch ? `branch ${oneLine(branch, 100)}` : undefined);
-			if (reason) left.push(`${t.id}${label(t)} ${reason}`);
-			else free.push(t);
+			const batch = candidates.slice(index, index + Math.min(WIDTH, limit - free.length));
+			const check = async (t: Candidate) => {
+				if (t.reason || t.unknown || t.boards.some(b => b.failed)) return;
+				// The first batch overlaps git. Later batches can skip tickets the refs already rule out.
+				t.reason = branchFor(t, t.id);
+				if (t.reason) return;
+				try {
+					const answer = await lookup.check(t, t.id);
+					t.reason = answer.held;
+					t.unknown = answer.unknown;
+				} catch (error) {
+					if (!deadline.aborted || signal?.aborted) throw error;
+					t.unknown = "sb owner timed out";
+				}
+			};
+			await Promise.all([branches, each(batch, WIDTH, check)]);
+			for (const t of batch) {
+				if (t.boards.some(b => b.failed)) t.unknown = "source not known";
+				if (t.unknown) { unknown.push(`${t.id}${label(t)} ${t.unknown}`); continue; }
+				const reason = t.reason ?? branchFor(t, t.id);
+				if (reason) left.push(`${t.id}${label(t)} ${reason}`);
+				else free.push(t);
+			}
+			index += batch.length;
 		}
+		await branches;
 	}
-	if (unknown.length) problems.push(...unknown.slice(0, 3), ...(unknown.length > 3 ? [`sb: ${unknown.length - 3} more unknown`] : []));
+	await each(free, WIDTH, async t => {
+		if (!t.parent) return;
+		let answer: Check;
+		try { answer = await lookup.check(t, t.parent); }
+		catch (error) {
+			if (!deadline.aborted || signal?.aborted) throw error;
+			answer = { unknown: "sb owner timed out" };
+		}
+		t.context = [`part of ${t.parent}`, answer.held ?? answer.unknown, branchFor(t, t.parent)].filter(Boolean).join("; ");
+	});
+	signal?.throwIfAborted();
+	for (const t of assignedRows) {
+		if (t.boards.some(b => b.failed)) { unknown.push(`${t.id}${label(t)} source not known`); continue; }
+		const counts = t.priority === 1 ? urgent : others, key = t.priority === 1 ? t.other! : PRIORITIES[t.priority]!;
+		counts.set(key, (counts.get(key) ?? 0) + 1);
+	}
+	if (deadline.aborted) problems.push("10 s deadline reached; remaining sources not known.");
+	if (unknown.length) problems.push("Not known:", ...unknown.slice(0, REASONS), ...(unknown.length > REASONS ? [`${unknown.length - REASONS} more unknown`] : []));
 	const assigned = [
 		...[...urgent].map(([person, n]) => `${oneLine(person.split("@")[0], 40)} ${n} urgent`),
 		...[...others].map(([priority, n]) => `${n} ${priority}`),
 	];
-	const total = problems.length ? "(incomplete)" : `of ${count}`;
+	const noSb = workspaces.some(w => !w.sb);
+	const total = problems.length || boards.some(b => !b.names && b.source !== "trello") ? "(incomplete)" : `of ${count}`;
+	const statuses = [...new Set(boards.map(b => oneLine(b.todo, 40)))].join("/");
 	const lines = [
-		`${free.length} free ${total} Todo${searched.length ? `, ${searched.join(", ")}` : ""}, any cycle (${workspaces.map(repo).join(", ")})`,
-		...problems,
-		...(workspaces.some(w => !w.sb) ? ["Holders not known: no sb here"] : []),
-		...free.map(t => `${t.id} ${PRIORITIES[t.priority]} ${t.due ? `due ${t.due.slice(5, 10)}` : "-"} ${t.title}${label(t)}`),
+		`${free.length} ${noSb ? "candidates" : "free"} ${total} ${statuses}${searched.length ? `, ${searched.join(", ")}` : ""}, any cycle (${workspaces.map(repo).join(", ")})`,
+		...notes, ...problems,
+		...(noSb ? ["Holders not known: no sb here"] : []),
+		...free.map(t => `${t.id} ${PRIORITIES[t.priority]} ${t.due ? `due ${t.due.slice(0, 10)}` : "-"} ${t.title}${label(t)}${t.context ? ` (${t.context})` : ""}`),
 		...(assigned.length || left.length ? ["Left out:"] : []),
 		...(assigned.length ? [`assigned to others: ${assigned.join(", ")}`] : []),
-		...left.slice(0, limit),
-		...(left.length > limit ? [`${left.length - limit} more left out.`] : []),
+		...left.slice(0, REASONS),
+		...(left.length > REASONS ? [`${left.length - REASONS} more left out.`] : []),
 		"Boxes: not asked; a give asks them.",
 	];
-	return { text: lines.join("\n"), details: { action: "next", tickets: free.map(t => ({ id: t.id, repo: t.board.ttt.cwd, priority: t.priority, dueDate: t.due, title: t.title })), left, assigned, problems } };
+	return { text: lines.join("\n"), details: { action: "next", tickets: free.map(t => ({ id: t.id, repo: t.boards[0]!.ttt.cwd, priority: t.priority, dueDate: t.due, title: t.title, parent: t.parent })), left, assigned, problems, unknown } };
 }

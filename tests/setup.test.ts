@@ -139,6 +139,7 @@ test("setup of GitHub without labels lists the repo's labels and proposes names 
 	assert.match(text, /status: in review/);
 	assert.match(text, /bind/);
 	assert.match(text, /createLabels/);
+	assert.match(text, /again with options: \{ source: "github", labels:/);
 	assert.equal(pi.confirms.length, 0);
 });
 

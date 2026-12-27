@@ -11,8 +11,11 @@ Run `team_work` in the ticket repository's ttt workspace (`.ttt`, team-toon-tack
 
 `team_work {"action":"next","limit":10}` lists your or unassigned Todo tickets across cycles, ordered by priority, earliest due date, then oldest first.
 Pass `repos: [".", "../app"]` to rank several workspace folders together.
-It checks ttt (`list-fields`), remote branches and local sb holders, including pending lists, without claiming.
-Read exclusions and failed checks before assigning work. Without sb, holders are unknown. A give asks other devices; `next` does not.
+It checks ttt (4.3.0 or later with `list-fields`), remote branches and local sb holders, including pending lists, without claiming.
+Trello lists unassigned cards only.
+Read the scope, failed checks and parent holders before assigning work.
+A call stops after 10 seconds or 60 local holder checks; treat unchecked tickets and candidates without sb as unverified.
+A give asks other devices; `next` does not.
 
 ## Working a ticket
 

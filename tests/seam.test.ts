@@ -9,7 +9,20 @@ import { createTeamWork } from "../src/index.ts";
 import type { Runner, RunResult } from "../src/ttt.ts";
 import { capsToon, handoffBlock, loadPi, type Pi, showToon } from "./helpers.ts";
 
+import { givenBack, world } from "./claims-world.ts";
+
 const cwd = realpathSync(tmpdir());
+
+test("a pool re-claim returns the 0.8.0 seed byte for byte, without asking other devices", async () => {
+	const claim = { code: 0, stdout: JSON.stringify({ v: 1, command: "claim", ok: true, data: { reclaimed: true } }), stderr: "" };
+	const w = world({ tickets: [{ id: "MP-1", title: "Page", description: "Do it.", status: "In Progress" }], fail: { claim }, features: ["show-toon", "handoff", "work-store", "create-item", "list-fields"], sb: { items: [givenBack("MP-1", 2)], box: { limit: 1 } } });
+	const slot: Record<string, unknown> = { v: 1, cwd: w.repo.work, sessionId: "s", ticket: "MP-1" };
+	w.pi.emit("teamwork:start", slot);
+	const result = await slot.out as { seed: unknown };
+	assert.equal(JSON.stringify(result.seed), JSON.stringify({ metadata: { ticket: "MP-1", ticketSource: "linear" }, subject: "MP-1: Page", description: "Do it.\n\nCame back to the pool on 2026-12-22T12:00Z (p_givenback22): given back by sb: no answer and no change for a day after it asked", anchor: ANCHOR_PLACEHOLDER, next: "Read the ticket, then replace the anchor placeholder with its check" }));
+	assert.deepEqual(w.sent, []);
+	assert.deepEqual(w.slept, []);
+});
 const start = { v: 1, cwd, sessionId: "pool-session", ticket: "42" };
 const create = { v: 1, cwd, item: "p_abcdefgh23", priority: 2 };
 const pool = ["work-store", "create-item"];

@@ -39,6 +39,8 @@ export function workContext(tools: Tools, clock: Clock, session?: SessionView): 
 		clock,
 		cameBack: async (ttt, ticket) => ((items) => (items ? cameBack(items, ticket) : undefined))(await sbOf(ttt)?.items(true)),
 		async holderLine(ttt, ticket) {
+			// The pool event consumes only the seed. No reader for a device inquiry there.
+			if (!session) return "";
 			const sb = sbOf(ttt);
 			if (!sb) return "Holders not known: no sb here.";
 			const owners = (await askOwners(sb, [ticket], clock)).get(ticket);

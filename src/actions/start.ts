@@ -5,6 +5,7 @@
  * returned for the agent to add; this action writes no todo.
  */
 
+import { record, text as nonempty } from "../around.ts";
 import type { WorkContext } from "../work-context.ts";
 import { commentIndex, describeIndex } from "../comments.ts";
 import { describeHandoff, type Handoff, readTicket, type TicketInfo } from "../ticket.ts";
@@ -30,14 +31,14 @@ export const ANCHOR_PLACEHOLDER = "<replace: the command or observation that pro
 
 const DESCRIPTION_LIMIT = 1500;
 
-export function todoSeed(ticket: TicketInfo, handoff: Handoff | undefined, workspaceSource?: string, back?: CameBack, now?: number): TodoSeed {
+export function todoSeed(ticket: TicketInfo, handoff: Handoff | undefined, workspaceSource?: string, back?: CameBack): TodoSeed {
 	const source = ticket.ticketSource ?? workspaceSource;
 	const description = ticket.description.trim();
 	const scope = description.length > DESCRIPTION_LIMIT ? `${description.slice(0, DESCRIPTION_LIMIT)}…` : description;
 	return {
 		metadata: { ticket: ticket.id, ...(source && ["linear", "trello", "github", "gitlab", "local"].includes(source) ? { ticketSource: source } : {}) },
 		subject: `${ticket.id}: ${ticket.title}`,
-		description: [ticket.url, scope || "(the ticket has no description)", ...(back ? [describeBack(back, now)] : [])].filter(Boolean).join("\n\n"),
+		description: [ticket.url, scope || "(the ticket has no description)", ...(back ? [describeBack(back)] : [])].filter(Boolean).join("\n\n"),
 		anchor: ANCHOR_PLACEHOLDER,
 		next: handoff?.next ?? "Read the ticket, then replace the anchor placeholder with its check",
 	};
@@ -66,13 +67,17 @@ export async function start(ttt: Ttt, params: StartParams, caps: Capabilities, b
 			`ttt claim ${id} refused (exit ${claim.code}); nothing was retried:\n${tail(claimOutput, 25)}\n${advice}`,
 		);
 	}
-	const reclaimed = machine && resultData(claim, "claim").reclaimed === true;
+	const data = machine ? resultData(claim, "claim") : {};
+	const reclaimed = data.reclaimed === true;
+	const order = nonempty(record(data.order).id) ?? params.order;
 	const latest = doc.handoffs[0];
 	// Asked after the claim, which nothing here may hold up.
 	const [back, idle, holder] = work ? await Promise.all([work.cameBack(ttt, id), work.idleClaims(ttt, id), reclaimed ? work.holderLine(ttt, id) : undefined]) : [];
-	const seed = todoSeed(doc.ticket, latest, caps.workspace?.source, back, work?.clock.now());
-	// In JSON mode ttt sends the whole ticket display to stderr, along with its warnings.
-	const warnings = new Set(claimOutput.split("\n").map(line => line.trim()).filter(line => /^(?:⚠|warn(?:ing)?\b)/i.test(line)));
+	const seed = todoSeed(doc.ticket, latest, caps.workspace?.source, back);
+	// Everything below the rule is ticket content (including other people's comments), not a notice.
+	const preamble = (stream: string) => stream.split(/^\s*═{3,}.*$/m)[0]!.split("\n");
+	const notices = [...(machine ? [] : preamble(claim.stdout)), ...preamble(claim.stderr)];
+	const warnings = new Set(notices.map(line => line.trim()).filter(line => line && !line.includes(" → ") && !/^(?:✅|👷|Next:|→|claimed(?:\s|$))/i.test(line)));
 	const { status, priority } = doc.ticket;
 	const text = [
 		...(reclaimed ? [`${id}: Already yours since before: check who works on it.`, holder ?? "Holders not known: no sb here."] : [`Claimed ${id}.`]),
@@ -90,7 +95,7 @@ export async function start(ttt: Ttt, params: StartParams, caps: Capabilities, b
 			action: "start", ticket: id, title: doc.ticket.title, claimed: true, commentIndex: index,
 			...(reclaimed ? { reclaimed: true } : {}),
 			...(doc.ticket.priority !== undefined ? { priority: doc.ticket.priority } : {}),
-			...(params.order ? { order: params.order } : {}), handoff: latest ?? null, todoSeed: seed,
+			...(order ? { order } : {}), handoff: latest ?? null, todoSeed: seed,
 			...(back ? { cameBack: back } : {}), ...(idle ? { idleClaims: idle.tickets } : {}),
 		},
 	};

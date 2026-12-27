@@ -9,7 +9,9 @@
  * work nobody has. It needs neither sb nor a subagent host.
  */
 
-import { resolve } from "node:path";
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { attachments } from "./actions/attachments.ts";
 import { claims } from "./actions/claims.ts";
@@ -17,7 +19,7 @@ import { close } from "./actions/close.ts";
 import { comments } from "./actions/comments.ts";
 import { type Confirmer, declare, handoff } from "./actions/handoff.ts";
 import { labels } from "./actions/labels.ts";
-import { next } from "./actions/next.ts";
+import { next, NEXT_MS } from "./actions/next.ts";
 import { pickup } from "./actions/pickup.ts";
 import { release } from "./actions/release.ts";
 import { decline, forget, setup } from "./actions/setup.ts";
@@ -32,7 +34,7 @@ import { currentUserNames, readWorkspace } from "./status.ts";
 import { checkTrackerComment } from "./tracker-comment.ts";
 import { registerSeam, startForSession } from "./seam.ts";
 import { registerPrompt } from "./prompt.ts";
-import { type Capabilities, checkCapabilities, createTtt, REQUIRED_TTT, type Runner, spawnRunner, TeamWorkRefusal, type Ttt } from "./ttt.ts";
+import { type Capabilities, checkCapabilities, createTtt, REQUIRED_TTT, type Runner, spawnRunner, TeamWorkRefusal, type Ttt, UPGRADE } from "./ttt.ts";
 import { type WorkContext, workContext } from "./work-context.ts";
 
 export type { TeamWorkParams } from "./params.ts";
@@ -50,7 +52,7 @@ export const DESCRIPTION = [
 	"start and pickup show ten comment previews. action=comments reads one comment or lists previews. action=attachments downloads files from the ticket and all comments. Both are read-only and return URLs on older ttt.",
 	"action=close binds integrating's Handoff route ticket closer for a local work order to the copy that writes it (`ttt order close --merged <mergedSha>`), else it refuses and names who writes it; a standalone ticket closes with `ttt done -m <message>`.",
 	"Never close tickets from a todo list or a status board, and never use gh/glab issue commands for these steps.",
-	"For setup and labels pass options as in the team-work skill; writes need confirmation. decline records no tracking; forget clears the decision.",
+	"For setup and labels pass options as in the team-work skill. Set up the source the user chose; on a forge let the user bind existing labels or create new ones. Writes need confirmation. tokenEnv takes an environment variable name, never a token. decline records that the user wants no ticket tracking; forget clears the decision.",
 ].join(" ");
 
 function required(params: TeamWorkParams, names: (keyof TeamWorkParams)[]): void {
@@ -172,22 +174,37 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 						result = await labels(createTtt(runner, env, ctx.cwd, signal), projectParams(params), ui);
 						break;
 					case "next": {
-						const dirs = [...new Set((params.repos ?? ["."]).map(dir => resolve(ctx.cwd, dir)))];
+						const upgrade = "next needs ttt with list-fields. Upgrade with `npm i -g team-toon-tack@^4.3.0`.";
+						const deadline = AbortSignal.timeout(NEXT_MS);
+						const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
+						const dirs = [...new Set((params.repos ?? ["."]).map(dir => {
+							const folder = resolve(ctx.cwd, dir.replace(/^~(?=\/|$)/, () => env.HOME || homedir()));
+							if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw new TeamWorkRefusal(`next: workspace folder not found: ${folder}`);
+							return folder;
+						}))];
 						const workspaces = await Promise.all(dirs.map(async cwd => {
 							// An explicit sibling workspace must not inherit this session's ttt override.
 							const vars = { ...env };
 							if (cwd !== ctx.cwd) { delete vars.TOON_DIR; delete vars.LINEAR_TOON_DIR; }
-							const ttt = createTtt(runner, vars, cwd, signal);
-							if (!(await capsOf(ttt)).features.includes("list-fields")) {
+							const ttt = createTtt(runner, vars, cwd, stop);
+							const caps = await capsOf(ttt).catch(error => {
+								signal?.throwIfAborted();
+								if (deadline.aborted) throw new TeamWorkRefusal(`next: ttt capabilities timed out after 10 s in ${cwd}; holders not known.`);
+								if (error instanceof TeamWorkRefusal && error.message.includes(UPGRADE)) throw new TeamWorkRefusal(upgrade);
+								throw error;
+							});
+							if (!caps.features.includes("list-fields")) {
 								checked.delete(cwd);
-								throw new TeamWorkRefusal(`next needs ttt with list-fields. Upgrade with \`npm i -g team-toon-tack@latest\`.`);
+								throw new TeamWorkRefusal(upgrade);
 							}
-							const ws = workspaceDir(vars, cwd, true), repo = await resolveProject(cwd);
+							const ws = workspaceDir(vars, cwd, true);
+							const repo = await resolveProject(ws ? dirname(ws.dir) : cwd, stop);
+							signal?.throwIfAborted();
+							if (deadline.aborted) throw new TeamWorkRefusal(`next: git timed out after 10 s in ${cwd}; branches not known.`);
 							if (repo.mismatch) throw new TeamWorkRefusal(`next: git reports a different checkout for ${cwd}; branches unknown.`);
-							const names = ws ? currentUserNames(await paths.lookup(vars, cwd, repo, ws.dir)) : [];
-							return { ttt, top: repo.checkout, names, sb: sbOf(pi, ttt) };
+							return { ttt, top: repo.checkout, source: caps.workspace!.source, project: caps.workspace?.project, sb: sbOf(pi, ttt) };
 						}));
-						result = await next(workspaces, params.limit ?? 10, clock.now);
+						result = await next(workspaces, params.limit ?? 10, clock.now, deadline, signal);
 						break;
 					}
 					case "claims": {

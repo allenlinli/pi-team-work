@@ -11,10 +11,11 @@ for (const action of ["pickup", "start"]) {
 	test(`${action} says when and why the work came back, in its text and in the seed`, async () => {
 		const w = world({ tickets: [MP1], sb: { items: [givenBack("MP-1", 2)] } });
 		const { text, details } = await w.call({ action, ticket: "MP-1" });
-		assert.match(text, new RegExp(`Came back to the pool 2 d ago \\(2026-12-22T12:00Z, p_givenback22\\): ${WHY}`));
+		if (action === "pickup") assert.match(text, new RegExp(`Came back to the pool 2 d ago \\(2026-12-22T12:00Z, p_givenback22\\): ${WHY}`));
+		else assert.ok(text.includes(`Came back to the pool on 2026-12-22T12:00Z (p_givenback22): ${WHY}`));
 		if (action === "start") assert.equal(text.split(WHY).length, 2);
 		assert.deepEqual(details.cameBack, { at: NOW - 2 * DAY, why: WHY, item: "p_givenback22" });
-		assert.match((details.todoSeed as Seed).description, new RegExp(`Do it\\.\\n\\nCame back to the pool .*${WHY}`));
+		assert.ok((details.todoSeed as Seed).description.endsWith(`Do it.\n\nCame back to the pool on 2026-12-22T12:00Z (p_givenback22): ${WHY}`));
 	});
 }
 
@@ -66,6 +67,11 @@ test("start on a re-claim names the main and the other computer, not a new claim
 	assert.equal(details.reclaimed, true);
 	assert.ok(details.todoSeed);
 	assert.deepEqual(w.slept, [5000]);
+});
+
+test("a silent device is named on re-claim", async () => {
+	const w = world({ tickets: [MP1], features: ["show-toon", "handoff", "list-fields"], fail: { claim: reClaim(true) }, sb: { box: { silent: true, limit: 1 } } });
+	assert.match((await w.call({ action: "start", ticket: "MP-1" })).text, /box-2: unknown \(no answer\)/);
 });
 
 test("a re-claim without sb or a complete answer reports unknown holders", async () => {

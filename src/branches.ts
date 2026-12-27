@@ -41,9 +41,16 @@ const git = (ttt: Ttt, dir: string, args: string[], timeout = 30_000, env: NodeJ
 });
 
 /** The remotes of a clone, by name, with their URL as it is configured. */
-async function remotesOf(ttt: Ttt, dir: string): Promise<Map<string, string>> {
+async function remotesOf(ttt: Ttt, dir: string, strict = false): Promise<Map<string, string>> {
 	const run = await git(ttt, dir, ["config", "-z", "--get-regexp", "^remote\\..*\\.url$"]);
-	return new Map(run.stdout.split("\0").flatMap((entry): [string, string][] => ((m) => (m ? [[m[1]!, m[2]!]] : []))(/^remote\.([\s\S]+)\.url\n([\s\S]+)$/.exec(entry))));
+	if (strict && run.code !== 0 && !(run.code === 1 && !run.stderr.trim())) throw new Error("git could not list remotes");
+	const found = new Map<string, string>();
+	for (const entry of run.stdout.split("\0")) {
+		const match = /^remote\.([\s\S]+)\.url\n([\s\S]+)$/.exec(entry);
+		if (match) found.set(match[1]!, match[2]!);
+		else if (strict && entry) throw new Error("git returned an invalid remote");
+	}
+	return found;
 }
 
 /** Branch to commit at `where` (a remote's name or a URL); undefined when it does not answer. */
@@ -133,11 +140,12 @@ function absoluteUrl(url: string, origin: string): string {
 async function submodules(ttt: Ttt, top: string, strict = false): Promise<{ path: string; url: string }[]> {
 	if (!existsSync(join(top, ".gitmodules"))) return [];
 	const run = await git(ttt, top, ["config", "-z", "-f", join(top, ".gitmodules"), "--get-regexp", "^submodule\\..*\\.(path|url)$"]);
-	if (strict && run.code !== 0) throw new Error("git could not read .gitmodules");
+	if (strict && run.code !== 0 && !(run.code === 1 && !run.stderr.trim())) throw new Error("git could not read .gitmodules");
 	const found = new Map<string, { path?: string; url?: string }>();
 	for (const entry of run.stdout.split("\0")) {
 		const m = /^submodule\.([\s\S]*)\.(path|url)\n([\s\S]*)$/.exec(entry);
 		if (m) found.set(m[1]!, { ...found.get(m[1]!), [m[2]!]: m[3] });
+		else if (strict && entry) throw new Error("git returned an invalid submodule");
 	}
 	const entries = [...found.values()].flatMap(({ path, url }) => (path && url && !relative(top, join(top, path)).startsWith("..") ? [{ path, url }] : []));
 	if (strict && entries.length !== found.size) throw new Error("git found an incomplete submodule");
@@ -145,16 +153,19 @@ async function submodules(ttt: Ttt, top: string, strict = false): Promise<{ path
 }
 
 /** Only advertised heads. No local refs, worktree walk or fetch; never return a remote URL. */
-export async function remoteBranches(ttt: Ttt, top: string): Promise<string[]> {
-	const modules = await submodules(ttt, top, true);
-	const origin = modules.length ? (await remotesOf(ttt, top)).get("origin") : undefined;
-	const remotes = new Map([[origin ?? "origin", { where: "origin", name: "origin" }]]);
+export async function remoteBranches(ttt: Ttt, top: string): Promise<string[] | undefined> {
+	const [modules, configured] = await Promise.all([submodules(ttt, top, true), remotesOf(ttt, top, true)]);
+	const origin = configured.get("origin");
+	const remotes = new Map<string, { where: string; name: string }>();
+	for (const [name, url] of configured) remotes.set(url, { where: name, name });
+	if (!modules.length && !remotes.size) return undefined;
 	for (const { path, url } of modules) {
+		if (!origin && /^\.\.?\//.test(url)) throw new Error(`git has no origin to resolve ${path}`);
 		const where = absoluteUrl(url, origin ?? "");
 		if (!remotes.has(where)) remotes.set(where, { where, name: path });
 	}
 	const lists = await each([...remotes.values()], 6, async ({ where, name }) => {
-		const heads = await headsAt(ttt, top, where, [], where !== "origin");
+		const heads = await headsAt(ttt, top, where, [], !configured.has(where));
 		return { name, heads };
 	});
 	const failed = lists.filter(r => !r.heads);

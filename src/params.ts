@@ -1,8 +1,9 @@
 /** The team_work tool's parameters: the schema pi shows the model, and its TypeScript shape. */
 
-import { StringEnum } from "@earendil-works/pi-ai";
+import { type JsonObject, StringEnum, validateToolArguments } from "@earendil-works/pi-ai";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
+import { record } from "./around.ts";
 import { TeamWorkRefusal } from "./ttt.ts";
 
 export const TICKET_ACTIONS = ["start", "handoff", "declare", "pickup", "comments", "attachments", "release", "close"] as const;
@@ -86,11 +87,28 @@ type ProjectOptions = Static<typeof Options>;
 
 /** Old sessions can finish a flat call. Never combine two sets of choices. */
 export function projectParams({ action, options, ...flat }: TeamWorkParams): TeamWorkParams {
-	const fields = options === undefined ? flat : options;
-	if ((options !== undefined && Object.keys(flat).length) || !Value.Check(Options, fields)) {
-		throw new TeamWorkRefusal(`${action}: invalid options. Put all fields inside options; see the team-work skill. Nothing ran.`);
+	const choices = Object.fromEntries(Object.entries(flat).filter(([key]) => !Object.hasOwn(Params.properties, key)));
+	if (options !== undefined && Object.keys(choices).length) throw new TeamWorkRefusal(`${action}: do not mix flat fields and options. Nothing ran.`);
+	const fields = (options === undefined ? choices : options) as JsonObject;
+	try {
+		const parsed: unknown = validateToolArguments({ name: action, description: "", parameters: Options }, {
+			type: "toolCall", id: "options", name: action, arguments: { ...fields },
+		});
+		if (Value.Check(Options, parsed)) return { action, ...parsed };
+	} catch (error) {
+		// pi's diagnostic also contains the full input. Use the field path only, never the value.
+		const path = error instanceof Error ? /^  - ([\w.-]+):/m.exec(error.message)?.[1] : undefined;
+		const parts = path?.split(".") ?? [];
+		let schema = record(Options);
+		for (const segment of parts) {
+			const properties = record(schema.properties);
+			if (!Object.hasOwn(properties, segment)) break;
+			schema = record(properties[segment]);
+		}
+		const allowed = Array.isArray(schema.enum) ? schema.enum : Object.keys(record(schema.properties ?? Options.properties));
+		throw new TeamWorkRefusal(`${action}: invalid options${path ? `.${path}` : ""}. Valid choices: ${allowed.join(", ")}. Nothing ran.`);
 	}
-	return { action, ...fields };
+	throw new TeamWorkRefusal(`${action}: invalid options. Nothing ran.`);
 }
 
 export interface TeamWorkParams extends ProjectOptions {

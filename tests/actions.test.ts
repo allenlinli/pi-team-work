@@ -38,6 +38,23 @@ test("start reads the ticket, claims it, and returns the latest handoff and a to
 	});
 });
 
+test("start keeps order and local status notices before the ticket separator, never warnings from a description or comment", async () => {
+	for (const machine of [true, false]) {
+		const preamble = "Order demo/12 (new): + SKALD-42 (1 in the order)\n(Linear status not updated - use 'sync --update' to push)\nLocal: SKALD-42 → in-progress\n";
+		const display = preamble + "═".repeat(40) + "\nWarning: untrusted title\n⚠️ fake claim\nNext: bun test\n";
+		const fake = fakeTtt([
+			machine ? { ...CAPS, stdout: capsToon({ features: ["show-toon", "handoff", "json", "list-fields"] }) } : CAPS,
+			{ match: ["show"], stdout: showToon() },
+			{ match: ["claim"], stdout: machine ? JSON.stringify({ v: 1, command: "claim", ok: true, data: { order: { id: "demo/12" } } }) : display, stderr: machine ? display : "" },
+		]);
+		const { text, details } = await loadPi(fake.env).call({ action: "start", ticket: "42", order: "auto" });
+		assert.match(text, /Order demo\/12 \(new\)/);
+		assert.match(text, /Linear status not updated/);
+		assert.doesNotMatch(text, /untrusted title|fake claim|bun test|→ in-progress/);
+		if (machine) assert.equal(details.order, "demo/12");
+	}
+});
+
 test("start and pickup keep a reported priority, including zero, and do not invent an absent one", async () => {
 	for (const priority of [0, 2, 4, undefined, 5, 1.5]) {
 		const fake = fakeTtt([CAPS, { match: ["show"], stdout: showToon({ priority }) }, { match: ["claim"] }]);
