@@ -159,9 +159,10 @@ export function planScope(paths: TttPaths): { instance: string; project: string 
 	return instance && project ? { instance, project } : undefined;
 }
 
-/** The variable an It's a Plan workspace reads its API key from. */
-export function planKeyNames(paths: TttPaths): string[] {
-	return sourceOf(paths)?.type === "itsaplan" ? [str(readToon(paths.local)?.itsaplan_api_key_env) ?? ITSAPLAN_KEY_ENV] : [];
+/** The variable an It's a Plan workspace reads its API key from; undefined when the file that names it does not decode. */
+export function planKeyName(paths: TttPaths): string | undefined {
+	const local = readToon(paths.local);
+	return !local && existsSync(paths.local) ? undefined : (str(local?.itsaplan_api_key_env) ?? ITSAPLAN_KEY_ENV);
 }
 
 /**

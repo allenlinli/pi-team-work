@@ -31,10 +31,11 @@ import { checkAbilities, isEveryday, prepare, runEveryday } from "./everyday.ts"
 import { refuseElsewhere } from "./own-project.ts";
 import { Params, projectParams, type TeamWorkParams } from "./params.ts";
 import { overrideName, resolveProject, sessionEnv, workspaceDir } from "./project.ts";
-import { createPathsCache } from "./paths.ts";
+import { createPathsCache, lookupPaths } from "./paths.ts";
 import { createSb, sbCli } from "./sb.ts";
-import { currentUserNames, planKeyNames, readWorkspace } from "./status.ts";
-import { checkTrackerComment } from "./tracker-comment.ts";
+import { refuseSecrets } from "./secrets.ts";
+import { currentUserNames, planKeyName, readWorkspace } from "./status.ts";
+import { checkTrackerComment, postedTexts } from "./tracker-comment.ts";
 import { refuseFlags, ticketOf } from "./ticket-ref.ts";
 import { registerSeam, startForSession } from "./seam.ts";
 import { registerPrompt } from "./prompt.ts";
@@ -241,11 +242,18 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 						};
 						const currentName = async () => ((ws) => (ws ? readWorkspace(ws.dir, ws.files)?.currentUserDisplayName : undefined))(await filesOf());
 						const names = async () => ((ws) => (ws ? currentUserNames(ws.files) : []))(await filesOf());
-						const keyNames = async () => ((ws) => (ws ? planKeyNames(ws.files) : []))(await filesOf());
+						// ttt says what the workspace is and where its settings are, asked anew: a guess could miss the variable.
+						const refusePlanKey = async (caps: Capabilities, texts: readonly (string | undefined)[]) => {
+							if (caps.workspace?.source !== "itsaplan" || !texts.some(Boolean)) return;
+							const files = await lookupPaths(runner, env, ctx.cwd, signal);
+							const name = files && planKeyName(files);
+							if (!name) throw new TeamWorkRefusal("ttt config paths did not say which variable holds the It's a Plan key, so the text could not be checked for it; nothing posted. Try again, or run `ttt config paths` to see why.");
+							refuseSecrets(texts, env, [name]);
+						};
 						const personalMissing = async () => ((ws) => (ws ? readWorkspace(ws.dir, ws.files)?.personalMissing === true : false))(await filesOf());
 						refuseFlags([params.ticket, params.parent, ...(params.tickets ?? []).map((t) => t.ticket)]);
 						const everyday = isEveryday(params) ? prepare(params, ctx.cwd, env) : undefined;
-						await checkTrackerComment(params, env, currentName, everyday?.texts, keyNames);
+						await checkTrackerComment(params, env, currentName, everyday?.texts);
 						if (params.action === "comments" && (params.body !== undefined || params.bodyFile !== undefined)) throw new TeamWorkRefusal("comments only reads; action=comment posts.");
 						if (everyday) {
 							const ttt = createTtt(runner, env, ctx.cwd, signal);
@@ -256,10 +264,13 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 								checked.delete(ttt.cwd);
 								throw error;
 							}
+							await refusePlanKey(caps, everyday.texts);
 							result = await runEveryday(ttt, everyday, { caps, ui, personalMissing, ...(signal ? { signal } : {}) });
 							break;
 						}
-						result = await ticketAction(params, createTtt(runner, env, ctx.cwd, signal), pi, ctx.sessionManager.getSessionId(), ui, workContext(() => toolsOf(pi), clock, ctx.sessionManager), names, personalMissing, signal);
+						const ttt = createTtt(runner, env, ctx.cwd, signal), texts = postedTexts(params);
+						if (texts.some(Boolean)) await refusePlanKey(await capsOf(ttt), texts);
+						result = await ticketAction(params, ttt, pi, ctx.sessionManager.getSessionId(), ui, workContext(() => toolsOf(pi), clock, ctx.sessionManager), names, personalMissing, signal);
 						if (params.action === "start" || params.action === "pickup") {
 							// In the background, and past this call's abort: nobody waits for it.
 							void syncToday(createTtt(runner, env, ctx.cwd), 180_000).catch(() => undefined);

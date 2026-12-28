@@ -108,7 +108,7 @@ type ProjectOptions = Static<typeof Options>;
 export function projectParams({ action, options, ...flat }: TeamWorkParams): TeamWorkParams {
 	const choices = Object.fromEntries(Object.entries(flat).filter(([key]) => !Object.hasOwn(Params.properties, key)));
 	// `project` is also start's field, so only an itsaplan setup means it as a choice.
-	if (action === "setup" && flat.project?.trim() && (options === undefined || options.source === "itsaplan")) choices.project = flat.project;
+	if (action === "setup" && (options ?? flat).source === "itsaplan" && flat.project?.trim()) choices.project = flat.project;
 	if (options !== undefined && Object.keys(choices).length) throw new TeamWorkRefusal(`${action}: do not mix flat fields and options. Nothing ran.`);
 	const fields = (options === undefined ? choices : options) as JsonObject;
 	try {

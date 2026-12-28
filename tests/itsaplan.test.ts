@@ -172,6 +172,13 @@ test("a flat itsaplan setup keeps its project, and one beside options is refused
 	assert.ok(inits(fake)[0]?.includes(`--project=${REF}`));
 });
 
+test("a flat project beside another source is still left alone", async () => {
+	const c = clone();
+	const { fake, pi } = setupPi(c.paths);
+	await pi.call({ action: "setup", source: "local", project: "-unused" }, { cwd: c.work, answer: true });
+	assert.equal(inits(fake).length, 1);
+});
+
 test("a baseUrl or apiKeyEnv for another source is refused", async () => {
 	const c = clone();
 	const { fake, pi } = setupPi(c.paths);
@@ -346,21 +353,58 @@ test("release leaves an itsaplan ticket when the current user has no email in tt
 
 // ---- posts: the key's value is refused whatever its variable is called
 
+const SECRET = "fakeplanvalue987";
+const POSTS = [
+	{ action: "edit", ticket: "MKT-1", body: `see ${SECRET}` },
+	{ action: "comment", ticket: "MKT-1", body: SECRET },
+	{ action: "close", ticket: "MKT-1", message: `done ${SECRET}` },
+	{ action: "close", tickets: [{ ticket: "MKT-1", message: `done ${SECRET}` }] },
+	{ action: "handoff", ticket: "MKT-1", branch: "b", head: "a".repeat(40), next: `use ${SECRET}` },
+];
+
+/** A clone whose personal settings are outside it and name PLAN_WORKSPACE; `paths` is what `ttt config paths` answers. */
+function postPi(c: ReturnType<typeof clone>, paths: Rule = { match: ["config", "paths", "--json"], stdout: JSON.stringify(c.paths) }) {
+	writeFileSync(c.paths.config, encode({ source: PLAN_SOURCE, users: { alice: { id: "u-1", email: "alice@example.com" } } }));
+	writeFileSync(c.paths.local, encode({ current_user: "alice", team: "mkt", itsaplan_api_key_env: "PLAN_WORKSPACE" }));
+	const features = ["capabilities", "show-toon", "comment-file", "handoff", "json", "list-fields", "source-search", "done-list", "strict-labels"];
+	const fake = fakeTtt([VERSION, paths, { match: ["capabilities", "--toon"], stdout: capsToon({ ttt: "4.4.0", sources: SUPPORTED_SOURCES, features, workspace: { source: "itsaplan" } }) }], { PLAN_WORKSPACE: SECRET });
+	return { fake, pi: loadPi(fake.env, createTeamWork({ env: fake.env, runner: routingRunner })) };
+}
+const posts = (fake: ReturnType<typeof fakeTtt>) => fake.work().filter((argv) => argv[0] !== "config");
+
 test("a post that holds the itsaplan key's value is refused, though the variable's name does not say it is a secret", async () => {
-	const secret = "fakeplanvalue987";
-	const dir = workspace(PLAN_SOURCE);
-	writeFileSync(join(dir, ".ttt", "local.toon"), encode({ current_user: "alice", team: "mkt", itsaplan_api_key_env: "PLAN_WORKSPACE" }));
-	const fake = fakeTtt([], { PLAN_WORKSPACE: secret });
-	for (const call of [
-		{ action: "edit", ticket: "MKT-1", body: `see ${secret}` },
-		{ action: "comment", ticket: "MKT-1", body: secret },
-		{ action: "handoff", ticket: "MKT-1", branch: "b", head: "a".repeat(40), next: `use ${secret}` },
-	]) {
-		await assert.rejects(loadPi(fake.env).call(call, { cwd: dir, answer: true }), (error: Error) => {
-			assert.match(error.message, /holds the value of PLAN_WORKSPACE/, call.action);
-			assert.ok(!error.message.includes(secret));
-			return true;
-		});
+	// A shared file that names another tracker does not turn the check off: ttt says what the workspace is.
+	for (const shared of [undefined, SHARED_PROJECT, { version: 1, source: { type: "linear" }, team: "mkt", teams: { mkt: { id: "t", name: "M" } } }]) {
+		const c = clone(shared);
+		for (const call of POSTS) {
+			const { fake, pi } = postPi(c);
+			await assert.rejects(pi.call(call, { cwd: c.work, answer: true }), (error: Error) => {
+				assert.match(error.message, /holds the value of PLAN_WORKSPACE/, call.action);
+				assert.ok(!error.message.includes(SECRET));
+				return true;
+			});
+			assert.deepEqual(posts(fake), []);
+			assert.equal(pi.confirms.length, 0);
+		}
 	}
-	assert.deepEqual(fake.work(), []);
+});
+
+test("an itsaplan post is refused while ttt does not say where the key's variable is named, and the next one asks again", async () => {
+	for (const shared of [undefined, SHARED_PROJECT]) {
+		const c = clone(shared);
+		const { fake, pi } = postPi(c, { match: ["config", "paths", "--json"], stdout: "", code: 1 } as Rule);
+		for (const call of [...POSTS, ...POSTS]) {
+			await assert.rejects(pi.call(call, { cwd: c.work, answer: true }), (error: Error) => {
+				assert.match(error.message, /which variable holds the It's a Plan key/, call.action);
+				assert.ok(!error.message.includes(SECRET));
+				return true;
+			});
+		}
+		assert.deepEqual(posts(fake), []);
+		assert.equal(pi.confirms.length, 0);
+	}
+	const broken = clone();
+	const { pi } = postPi(broken);
+	writeFileSync(broken.paths.local, "current_user[2]: alice\n");
+	await assert.rejects(pi.call(POSTS[1]!, { cwd: broken.work }), /which variable holds the It's a Plan key/);
 });

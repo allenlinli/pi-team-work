@@ -556,6 +556,18 @@ test("next keeps itsaplan tickets of two instances apart, and one ticket seen fr
 	assert.equal((await same.ids()).length, 1);
 });
 
+test("next keeps itsaplan folders of one checkout apart while their settings are not known", async () => {
+	const b = planBoard([[PLAN, "acme.MP"], ["https://plan.other.org/api", "acme.MP"]]);
+	runGit(join(b.cwd, ".."), ["init", "-q"]);
+	const inner = b.hooks.intercept!;
+	b.hooks.intercept = (bin, args, run) => {
+		if (args[0] === "config" && args[1] === "paths") return Promise.resolve(down);
+		return inner(bin, args, run);
+	};
+	for (const dir of [b.cwd, b.other]) b.list([ticket(1, { sourceId: "101" })], "urgent,high", dir);
+	assert.deepEqual((await b.ids()).sort(), [["MP-1", b.cwd], ["MP-1", b.other]].sort());
+});
+
 test("a branch for one itsaplan ticket does not hide the same id of another project", async () => {
 	for (const other of [["https://plan.other.org/api", "acme.MP"], [PLAN, "globex.MP"]] as [string, string][]) {
 		const b = planBoard([[PLAN, "acme.MP"], other]);

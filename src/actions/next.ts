@@ -81,7 +81,7 @@ async function boardOf(workspace: NextWorkspace, notes: Set<string>): Promise<Bo
 	if (!names) notes.add(`${repo(workspace)}: current user not known (ttt config${paths ? "" : " paths"}); incomplete.`);
 	if (source !== "itsaplan") return { ...workspace, key, instance: "", todo, names };
 	// Without its settings the workspace is kept apart: a ticket listed twice is better than one left out.
-	const plan = (paths && planScope(paths)) ?? { instance: workspace.top, project: "" };
+	const plan = (paths && planScope(paths)) ?? { instance: ttt.cwd, project: "" };
 	return { ...workspace, key: JSON.stringify([source, plan.instance, fold(plan.project)]), instance: plan.instance, todo, names };
 }
 
