@@ -24,6 +24,7 @@ import type { SetupLabelParam, TeamWorkParams } from "../params.ts";
 import { atLeast, legacyPaths, PATHS_TTT, parsePaths, parseVersion, type TttPaths } from "../paths.ts";
 import { DEFAULT_HOST, describeShared, parseSharedProject, type SharedProject, type SharedSnapshot, sameSnapshot, snapshotShared } from "../shared-project.ts";
 import { type Project, workspaceDir } from "../project.ts";
+import { heldKey } from "../secrets.ts";
 import { outputOf, parseCapabilities, TeamWorkRefusal, type Ttt, UPGRADE } from "../ttt.ts";
 import type { Confirmer } from "./handoff.ts";
 import { type ActionResult, tail } from "./types.ts";
@@ -488,6 +489,10 @@ function planItsaplan(params: TeamWorkParams, vars: NodeJS.ProcessEnv, shared?: 
 	}
 	if (!vars[keyEnv]?.trim()) {
 		throw new TeamWorkRefusal("setup with itsaplan needs the apiKeyEnv variable (default ITSAPLAN_API_KEY) set in pi's environment. Store the key with your secret tool, never in a tool argument; nothing ran.");
+	}
+	// The dialog, ttt's arguments and the reply show these.
+	if (heldKey([params.user, target, baseUrl, webUrl], vars, [keyEnv])) {
+		throw new TeamWorkRefusal(`setup: a field holds the value of ${keyEnv}, which is the API key; it is not shown. Pass only the variable's name, in apiKeyEnv. Nothing ran.`);
 	}
 
 	return {

@@ -33,7 +33,7 @@ import { Params, projectParams, type TeamWorkParams } from "./params.ts";
 import { overrideName, resolveProject, sessionEnv, workspaceDir } from "./project.ts";
 import { createPathsCache } from "./paths.ts";
 import { createSb, sbCli } from "./sb.ts";
-import { currentUserNames, readWorkspace } from "./status.ts";
+import { currentUserNames, planKeyNames, readWorkspace } from "./status.ts";
 import { checkTrackerComment } from "./tracker-comment.ts";
 import { refuseFlags, ticketOf } from "./ticket-ref.ts";
 import { registerSeam, startForSession } from "./seam.ts";
@@ -241,10 +241,11 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 						};
 						const currentName = async () => ((ws) => (ws ? readWorkspace(ws.dir, ws.files)?.currentUserDisplayName : undefined))(await filesOf());
 						const names = async () => ((ws) => (ws ? currentUserNames(ws.files) : []))(await filesOf());
+						const keyNames = async () => ((ws) => (ws ? planKeyNames(ws.files) : []))(await filesOf());
 						const personalMissing = async () => ((ws) => (ws ? readWorkspace(ws.dir, ws.files)?.personalMissing === true : false))(await filesOf());
 						refuseFlags([params.ticket, params.parent, ...(params.tickets ?? []).map((t) => t.ticket)]);
 						const everyday = isEveryday(params) ? prepare(params, ctx.cwd, env) : undefined;
-						await checkTrackerComment(params, env, currentName, everyday?.texts);
+						await checkTrackerComment(params, env, currentName, everyday?.texts, keyNames);
 						if (params.action === "comments" && (params.body !== undefined || params.bodyFile !== undefined)) throw new TeamWorkRefusal("comments only reads; action=comment posts.");
 						if (everyday) {
 							const ttt = createTtt(runner, env, ctx.cwd, signal);

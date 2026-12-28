@@ -115,6 +115,28 @@ test("setup of itsaplan passes a named key variable by name, only when it is set
 	}
 });
 
+test("setup of itsaplan refuses the key's value in any other field, and does not show it", async () => {
+	const secret = "fakeplanvalue987";
+	for (const [shared, options] of [
+		[undefined, { user: secret }],
+		[undefined, { user: `x${secret}` }],
+		[undefined, { project: `acme.${secret}` }],
+		[undefined, { webUrl: `https://plan.example.com/${secret}` }],
+		[SHARED_PROJECT, { user: secret }],
+	] as const) {
+		const c = clone(shared);
+		const { fake, pi } = setupPi(c.paths, { PLAN_WORKSPACE: secret });
+		const target = shared ? {} : { source: "itsaplan", baseUrl: BASE_URL, project: REF };
+		await assert.rejects(pi.call({ action: "setup", options: { ...target, apiKeyEnv: "PLAN_WORKSPACE", ...options } }, { cwd: c.work, answer: true }), (error: Error) => {
+			assert.match(error.message, /holds the value of PLAN_WORKSPACE/);
+			assert.ok(!error.message.includes(secret));
+			return true;
+		});
+		assert.deepEqual(inits(fake), []);
+		assert.equal(pi.confirms.length, 0);
+	}
+});
+
 test("setup of itsaplan refuses what ttt would, before anything runs", async () => {
 	const c = clone();
 	const cases: [Record<string, unknown>, RegExp][] = [
@@ -139,6 +161,15 @@ test("setup of itsaplan refuses what ttt would, before anything runs", async () 
 	}
 	const { pi } = setupPi(c.paths, {});
 	await assert.rejects(pi.call({ action: "setup", options: { source: "itsaplan", baseUrl: BASE_URL, project: REF } }, { cwd: c.work, answer: true }), /ITSAPLAN_API_KEY/);
+});
+
+test("a flat itsaplan setup keeps its project, and one beside options is refused", async () => {
+	const c = clone();
+	const { fake, pi } = setupPi(c.paths);
+	await assert.rejects(pi.call({ action: "setup", project: "acme.OTHER", options: { source: "itsaplan", baseUrl: BASE_URL, project: REF } }, { cwd: c.work, answer: true }), /do not mix/);
+	assert.deepEqual(inits(fake), []);
+	await pi.call({ action: "setup", source: "itsaplan", baseUrl: BASE_URL, project: REF }, { cwd: c.work, answer: true });
+	assert.ok(inits(fake)[0]?.includes(`--project=${REF}`));
 });
 
 test("a baseUrl or apiKeyEnv for another source is refused", async () => {
@@ -231,6 +262,14 @@ test("the status line names an itsaplan workspace and its project", async () => 
 	assert.equal(fired.sections[SECTION], "ttt: itsaplan project acme.MKT · you: u-1 · in progress: 1 (MKT-7)");
 });
 
+test("the status line counts itsaplan tickets by the user's email alone", async () => {
+	const task = (id: string, assignee: string) => ({ id, title: "t", status: "x", localStatus: "in-progress", priority: 0, labels: [], assignee });
+	const dir = workspace(PLAN_SOURCE, [task("MKT-1", "bob@example.com"), task("MKT-2", "Alice@Example.com")]);
+	writeFileSync(join(dir, ".ttt", "config.toon"), encode({ source: PLAN_SOURCE, users: { alice: { id: "u-1", email: "alice@example.com", displayName: "bob@example.com" } } }));
+	const fired = await loadPi(fakeTtt([]).env).beforeAgentStart({ cwd: dir });
+	assert.match(String(fired.sections[SECTION]), /in progress: 1 \(MKT-2\)/);
+});
+
 test("the status line of a shared itsaplan project names the project from project.toon", async () => {
 	const c = clone(SHARED_PROJECT);
 	const fired = await loadPi(fakeTtt([]).env).beforeAgentStart({ cwd: c.work });
@@ -303,4 +342,25 @@ test("release leaves an itsaplan ticket when the current user has no email in tt
 	const { details } = await w.call({ action: "release", ticket: "MP-1" });
 	assert.equal(details.released, false);
 	assert.deepEqual(w.writes(), []);
+});
+
+// ---- posts: the key's value is refused whatever its variable is called
+
+test("a post that holds the itsaplan key's value is refused, though the variable's name does not say it is a secret", async () => {
+	const secret = "fakeplanvalue987";
+	const dir = workspace(PLAN_SOURCE);
+	writeFileSync(join(dir, ".ttt", "local.toon"), encode({ current_user: "alice", team: "mkt", itsaplan_api_key_env: "PLAN_WORKSPACE" }));
+	const fake = fakeTtt([], { PLAN_WORKSPACE: secret });
+	for (const call of [
+		{ action: "edit", ticket: "MKT-1", body: `see ${secret}` },
+		{ action: "comment", ticket: "MKT-1", body: secret },
+		{ action: "handoff", ticket: "MKT-1", branch: "b", head: "a".repeat(40), next: `use ${secret}` },
+	]) {
+		await assert.rejects(loadPi(fake.env).call(call, { cwd: dir, answer: true }), (error: Error) => {
+			assert.match(error.message, /holds the value of PLAN_WORKSPACE/, call.action);
+			assert.ok(!error.message.includes(secret));
+			return true;
+		});
+	}
+	assert.deepEqual(fake.work(), []);
 });
