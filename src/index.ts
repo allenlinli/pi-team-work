@@ -83,6 +83,12 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 		return caps;
 	}
 
+	/** For a post: asked anew, since the workspace may have moved to another tracker, and with it to another key. */
+	function capsForPost(ttt: Ttt): Promise<Capabilities> {
+		checked.delete(ttt.cwd);
+		return capsOf(ttt);
+	}
+
 	/** The day's `ttt sync` of the project, when it is due. */
 	async function syncToday(ttt: Ttt, timeout: number): Promise<string | undefined> {
 		const { features, workspace } = await capsOf(ttt);
@@ -247,7 +253,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 							if (caps.workspace?.source !== "itsaplan" || !texts.some(Boolean)) return;
 							const files = await lookupPaths(runner, env, ctx.cwd, signal);
 							const name = files && planKeyName(files);
-							if (!name) throw new TeamWorkRefusal("ttt config paths did not say which variable holds the It's a Plan key, so the text could not be checked for it; nothing posted. Try again, or run `ttt config paths` to see why.");
+							if (!name) throw new TeamWorkRefusal("Could not read which variable holds the It's a Plan key, so the text was not checked for it; nothing posted. Run `ttt config paths`: it must work, and the local.toon it names must exist (without one, run setup).");
 							refuseSecrets(texts, env, [name]);
 						};
 						const personalMissing = async () => ((ws) => (ws ? readWorkspace(ws.dir, ws.files)?.personalMissing === true : false))(await filesOf());
@@ -257,7 +263,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 						if (params.action === "comments" && (params.body !== undefined || params.bodyFile !== undefined)) throw new TeamWorkRefusal("comments only reads; action=comment posts.");
 						if (everyday) {
 							const ttt = createTtt(runner, env, ctx.cwd, signal);
-							const caps = await capsOf(ttt);
+							const caps = await (everyday.texts.some(Boolean) ? capsForPost(ttt) : capsOf(ttt));
 							try {
 								checkAbilities(everyday, caps);
 							} catch (error) {
@@ -269,7 +275,10 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 							break;
 						}
 						const ttt = createTtt(runner, env, ctx.cwd, signal), texts = postedTexts(params);
-						if (texts.some(Boolean)) await refusePlanKey(await capsOf(ttt), texts);
+						if (texts.some(Boolean)) {
+							required(params, ["ticket"]);
+							await refusePlanKey(await capsForPost(ttt), texts);
+						}
 						result = await ticketAction(params, ttt, pi, ctx.sessionManager.getSessionId(), ui, workContext(() => toolsOf(pi), clock, ctx.sessionManager), names, personalMissing, signal);
 						if (params.action === "start" || params.action === "pickup") {
 							// In the background, and past this call's abort: nobody waits for it.

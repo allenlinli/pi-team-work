@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -407,4 +407,60 @@ test("an itsaplan post is refused while ttt does not say where the key's variabl
 	const { pi } = postPi(broken);
 	writeFileSync(broken.paths.local, "current_user[2]: alice\n");
 	await assert.rejects(pi.call(POSTS[1]!, { cwd: broken.work }), /which variable holds the It's a Plan key/);
+});
+
+test("a workspace that became itsaplan during the session has its posts checked, and one that left it does not", async () => {
+	const c = clone();
+	const { fake } = postPi(c);
+	let source = "local", pathsFail = false;
+	const runner: typeof routingRunner = async (bin, args, options) => {
+		if (args[0] === "config" && pathsFail) return { stdout: "", stderr: "", code: 1 };
+		const result = await routingRunner(bin, args, options);
+		return args[0] === "capabilities" ? { ...result, stdout: result.stdout.replaceAll('source: itsaplan', `source: ${source}`) } : result;
+	};
+	const pi = loadPi(fake.env, createTeamWork({ env: fake.env, runner }));
+	const post = (call: (typeof POSTS)[number]) => pi.call(call, { cwd: c.work, answer: true }).then(() => "", (error: Error) => error.message);
+	for (const call of POSTS) {
+		source = "local";
+		assert.doesNotMatch(await post(JSON.parse(JSON.stringify(call).replaceAll(SECRET, "plain"))), /It's a Plan key|holds the value/);
+		const before = posts(fake).length, asked = pi.confirms.length;
+		source = "itsaplan";
+		assert.match(await post(call), /holds the value of PLAN_WORKSPACE/, call.action);
+		assert.equal(posts(fake).length, before);
+		assert.equal(pi.confirms.length, asked);
+	}
+	source = "local";
+	pathsFail = true;
+	assert.doesNotMatch(await post({ action: "comment", ticket: "MKT-1", body: "plain" }), /It's a Plan key/);
+});
+
+test("an itsaplan post is refused without a local.toon, and a renamed variable is noticed though size and mtime stay", async () => {
+	for (const shared of [undefined, SHARED_PROJECT]) {
+		const c = clone(shared);
+		const { fake, pi } = postPi(c);
+		rmSync(c.paths.local);
+		for (const call of POSTS) await assert.rejects(pi.call(call, { cwd: c.work, answer: true }), /which variable holds the It's a Plan key/, call.action);
+		assert.deepEqual(posts(fake), []);
+		assert.equal(pi.confirms.length, 0);
+	}
+	const c = clone();
+	const { fake, pi } = postPi(c);
+	const local = readFileSync(c.paths.local, "utf8"), when = new Date(1_700_000_000_000);
+	writeFileSync(c.paths.local, local.replace("PLAN_WORKSPACE", "PLAN_WORKSPACF"));
+	utimesSync(c.paths.local, when, when);
+	await pi.call({ action: "comment", ticket: "MKT-1", body: "plain" }, { cwd: c.work }).catch(() => undefined);
+	const before = posts(fake).length;
+	writeFileSync(c.paths.local, local);
+	utimesSync(c.paths.local, when, when);
+	await assert.rejects(pi.call(POSTS[1]!, { cwd: c.work }), /holds the value of PLAN_WORKSPACE/);
+	assert.equal(posts(fake).length, before);
+});
+
+test("a post without its ticket is refused before ttt runs", async () => {
+	for (const call of [{ action: "handoff", next: "go on" }, { action: "close", ticket: " ", message: "done" }]) {
+		const c = clone();
+		const { fake, pi } = postPi(c);
+		await assert.rejects(pi.call(call, { cwd: c.work, answer: true }), /needs ticket/);
+		assert.deepEqual(fake.calls(), []);
+	}
 });

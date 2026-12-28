@@ -159,10 +159,17 @@ export function planScope(paths: TttPaths): { instance: string; project: string 
 	return instance && project ? { instance, project } : undefined;
 }
 
-/** The variable an It's a Plan workspace reads its API key from; undefined when the file that names it does not decode. */
+/**
+ * The variable an It's a Plan workspace reads its API key from; undefined when local.toon, which names it,
+ * is missing or unusable. Read anew each time: a kept decode could name the variable of before.
+ */
 export function planKeyName(paths: TttPaths): string | undefined {
-	const local = readToon(paths.local);
-	return !local && existsSync(paths.local) ? undefined : (str(local?.itsaplan_api_key_env) ?? ITSAPLAN_KEY_ENV);
+	try {
+		const local = decode(readFileSync(paths.local, "utf8"));
+		return isRecord(local) ? str(local.itsaplan_api_key_env ?? ITSAPLAN_KEY_ENV) : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /**
