@@ -8,6 +8,16 @@
 - ttt 宣告支援 `itsaplan` 時，可建立 It's a Plan 工作區，也可為團隊共用的專案完成個人設定。
   狀態列會顯示專案識別碼，`start` 回傳的待辦資料會帶有 `ticketSource: "itsaplan"`。
 
+## 0.11.0
+
+- `team_work` keeps everyday ticket operations in its description. Use `action: "help"` with an optional `topic` for the details.
+- To search all statuses, use `query` without `status`. Use `assignee: "any"` for everyone. The tool now rejects `*` and `all` in these filters.
+- `release` now refuses handoff fields instead of discarding them. To pass unfinished work to someone else and give up the claim, use `handoff` with `release: true`.
+
+- `team_work` 的說明保留常用操作。要查細節，請用 `action: "help"`，也可以用 `topic` 指定主題。
+- 要搜尋所有狀態的任務，請填 `query`，省略 `status`。要查所有人的任務，請用 `assignee: "any"`。這兩個篩選欄位不再接受 `*` 或 `all`。
+- `release` 收到交接欄位時，現在會拒絕執行，不會再略過交接內容。要交接未完成的工作並放棄認領，請用 `handoff` 加上 `release: true`。
+
 ## 0.10.1
 
 - On GitLab, closing a single ticket needs ttt 4.4.0, as `comment` does, so that a line such as `/reopen` in the message is refused, not run. A close through a work order does not.

@@ -33,6 +33,12 @@ export async function list(ttt: Ttt, p: ListParams): Promise<ActionResult> {
 		if (value.startsWith("-")) throw new TeamWorkRefusal(`list: ${name} must not start with "-".`);
 		return [flag, value];
 	};
+	if (/^(?:\*|all)$/i.test(p.assignee?.trim() ?? "")) {
+		throw new TeamWorkRefusal("list: assignee must be any (everyone), unassigned, or a login (Linear, It's a Plan: email).");
+	}
+	if (p.status?.split(",").some(value => /^(?:\*|all)$/i.test(value.trim()))) {
+		throw new TeamWorkRefusal("list status: omit status with query to search all, or give tracker status names separated by commas (GitHub: Open, Closed; Linear: e.g. Done).");
+	}
 	const limit = p.limit ?? DEFAULT_LIMIT;
 	if (!Number.isSafeInteger(limit) || limit < 1) throw new TeamWorkRefusal("list: limit must be a positive integer.");
 	const anyStatus = Boolean(p.status?.trim() || p.query?.trim());

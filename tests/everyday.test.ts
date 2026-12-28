@@ -287,6 +287,12 @@ test("a filter the source cannot match is an error with the names there are, nev
 	}
 });
 
+test("list refuses wildcard filters with the valid alternative", async () => {
+	const { pi } = world([CAPS, { match: ["show", "--remote"], stdout: ok("show", { tickets: [] }) }]);
+	for (const assignee of ["*", "all"]) await assert.rejects(pi.call({ action: "list", assignee }), /assignee.*any.*unassigned/);
+	for (const status of ["*", "all", "Open,*"]) await assert.rejects(pi.call({ action: "list", status }), /status.*omit.*Open.*Closed/);
+});
+
 // ---- close with several tickets
 
 const outcome = (id: string, more: Record<string, unknown> = {}) => ({ id, outcome: "done", status: "Done", title: `Task ${id}`, ...more });

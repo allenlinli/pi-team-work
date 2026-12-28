@@ -34,7 +34,8 @@ const CloseTicket = Type.Object({
 });
 
 export const Params = Type.Object({
-	action: StringEnum([...EVERYDAY_ACTIONS, ...TICKET_ACTIONS, ...PROJECT_ACTIONS]),
+	action: StringEnum([...EVERYDAY_ACTIONS, ...TICKET_ACTIONS, ...PROJECT_ACTIONS, "help"] as const),
+	topic: Type.Optional(Type.String()),
 	ticket: Type.Optional(Type.String({ description: "KEY-42, 42, owner/repo#42 or URL." })),
 	title: Type.Optional(Type.String()),
 	body: Type.Optional(Type.String({ description: "The comment, or the ticket's description." })),
@@ -42,7 +43,7 @@ export const Params = Type.Object({
 	label: Type.Optional(Type.String({ description: "Names, comma-separated. edit replaces all; list needs all to match." })),
 	priority: Type.Optional(Type.Integer({ minimum: 0, maximum: 4, description: "1 urgent to 4 low, 0 none." })),
 	status: Type.Optional(Type.String({ description: "The tracker's own names (Linear Done, GitHub Closed). create: one. list: several, comma-separated; default every open one." })),
-	assignee: Type.Optional(Type.String({ description: "create: a ttt user key or none (default you). list: a login (Linear: email), any or unassigned." })),
+	assignee: Type.Optional(Type.String({ description: "create: a ttt user key or none (default you). list: a login (Linear, It's a Plan: email), any or unassigned." })),
 	parent: Type.Optional(Type.String({ description: "create: a ticket." })),
 	todo: Type.Optional(Type.Integer({ description: "create: your todo to link." })),
 	query: Type.Optional(Type.String({ description: "list: search text." })),
@@ -68,6 +69,23 @@ export const Params = Type.Object({
 	release: Type.Optional(Type.Boolean({ description: "handoff: give up your claim." })),
 	options: Type.Optional(Type.Object({}, { additionalProperties: true, description: "setup, labels: fields in the team-work skill. Never a token value." })),
 });
+
+// Extract the field notes once, before registration. Keep TypeBox's non-enumerable
+// type and optional markers, constraints and nested schemas intact.
+function takeNotes(fields: Record<string, object>, prefix = ""): string[] {
+	const notes: string[] = [];
+	for (const [key, field] of Object.entries(fields)) {
+		if (!("description" in field) || typeof field.description !== "string") continue;
+		notes.push(`${prefix}${key}: ${field.description}`);
+		delete field.description;
+	}
+	return notes;
+}
+export const FIELD_HELP = [
+	...takeNotes(Params.properties),
+	...takeNotes(CloseTicket.properties, "tickets[]."),
+	...takeNotes(TestRun.properties, "tests[]."),
+];
 
 // Checked on use, not sent to the model on every turn.
 const Options = Type.Object({

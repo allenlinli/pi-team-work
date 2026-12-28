@@ -62,9 +62,11 @@ const inits = (fake: ReturnType<typeof fakeTtt>) => fake.work().filter((argv) =>
 
 // ---- config: the tool offers itsaplan, and setup builds ttt's init for it
 
-test("the tool's source list offers itsaplan, with the instance and project parameters", () => {
+test("the tool's help offers itsaplan, and setup takes its instance and project parameters", async () => {
 	const { pi } = setupPi(clone().paths);
-	assert.match(pi.tool.description, /It's a Plan/);
+	const { text } = await pi.call({ action: "help" });
+	assert.match(text, /Trello, It's a Plan, local board/);
+	assert.match(text, /list: a login \(Linear, It's a Plan: email\)/);
 	const options = { source: "itsaplan", baseUrl: BASE_URL, project: REF, webUrl: "https://plan.example.com", apiKeyEnv: "WORK_PLAN_KEY" } as const;
 	assert.deepEqual(projectParams({ action: "setup", options }), { action: "setup", ...options });
 });

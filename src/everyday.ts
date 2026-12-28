@@ -20,7 +20,7 @@ import { type Ability, requireAbilities, TeamWorkRefusal, type Ttt } from "./ttt
 type Field = keyof TeamWorkParams;
 
 /** What each action takes. A field it would ignore is refused, so nothing the caller meant is lost. */
-const FIELDS = {
+export const FIELDS = {
 	create: ["title", "body", "bodyFile", "assignee", "label", "priority", "parent", "status", "todo"],
 	comment: ["ticket", "body", "bodyFile"],
 	edit: ["ticket", "title", "body", "bodyFile", "label", "priority"],
