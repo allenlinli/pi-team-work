@@ -27,9 +27,9 @@ import { decline, forget, setup } from "./actions/setup.ts";
 import type { ActionResult } from "./actions/types.ts";
 import { type Clock, clockOf, realClock } from "./around.ts";
 import { dailySync } from "./daily-sync.ts";
-import { checkAbilities, isEveryday, prepare, runEveryday } from "./everyday.ts";
+import { checkAbilities, FIELDS, isEveryday, prepare, runEveryday } from "./everyday.ts";
 import { refuseElsewhere } from "./own-project.ts";
-import { Params, projectParams, type TeamWorkParams } from "./params.ts";
+import { FIELD_HELP, Params, projectParams, type TeamWorkParams } from "./params.ts";
 import { overrideName, resolveProject, sessionEnv, workspaceDir } from "./project.ts";
 import { createPathsCache } from "./paths.ts";
 import { createSb, sbCli } from "./sb.ts";
@@ -46,6 +46,11 @@ export type { TeamWorkParams } from "./params.ts";
 export const TOOL_NAME = "team_work";
 
 export const DESCRIPTION = [
+	"Use for workspace tickets instead of gh/glab/ttt. No dialog in own projects: create title (+body, todo to link); comment ticket + body; edit ticket + title/body/priority/label (replaces all); close merged work with ticket + message. bodyFile instead of body. A ticket with its own commit goes in tickets, even one: [{ticket,commit,message}]. Work order: close alone with mergedSha from its writer.",
+	"show ticket; list query, status (open by default), label, assignee, priority, limit. start claims ticket when work begins. Keep todo seed metadata. Check holders if already yours; never retry a refused claim. handoff/declare require confirmation. setup/labels/decline/forget: read team-work skill first. Never pass tokens. action:help, optional topic for fields and other steps.",
+].join(" ");
+
+const ACTION_HELP = [
 	"Work with tickets (GitHub, GitLab, Linear, Trello, local board) through ttt, in the current workspace. Use this instead of gh, glab or ttt; rarer steps go to those.",
 	"No dialog in your own project: create opens a ticket and returns a todo seed (todo links an existing todo); comment posts body as a progress note; edit; close completes merged work. A ticket with its own commit goes in tickets, even one. A ticket in a work order closes alone, with mergedSha, from the copy that writes the order.",
 	"Read-only: show; list (search and filters); next (free Todo tickets by priority); comments (one in full, or previews); attachments (downloads); claims (your stalled tickets); pickup (latest handoff and risk, checked against origin/<branch>, with a todo seed).",
@@ -53,6 +58,17 @@ export const DESCRIPTION = [
 	"handoff passes unfinished work to someone else: verified commits, tests you ran, review verdicts, blockers, one next step. declare posts a new risk. Both post only after the user confirms.",
 	"setup, labels, decline and forget manage tracking: read the team-work skill first.",
 ].join(" ");
+
+function help(topic?: string): string {
+	const key = topic?.trim().toLowerCase();
+	const everyday = Object.entries(FIELDS).filter(([action]) => !key || action === key);
+	const names = new Set<string>(everyday.flatMap(([, fields]) => fields));
+	const fields = FIELD_HELP.filter(line => {
+		const name = line.split(":", 1)[0]!;
+		return !key || name.toLowerCase() === key || names.has(name.split("[", 1)[0]!);
+	});
+	return [ACTION_HELP, ...everyday.map(([action, args]) => `${action}: ${args.join(", ")}`), ...(fields.length ? fields : FIELD_HELP)].join("\n");
+}
 
 function required(params: TeamWorkParams, names: (keyof TeamWorkParams)[]): void {
 	const missing = names.filter((name) => {
@@ -146,6 +162,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 			promptSnippet: "Create, find, read, comment on, edit, start, hand off and close tickets",
 			parameters: Params,
 			async execute(_toolCallId, raw, signal, _onUpdate, ctx) {
+				if (raw.action === "help") return { content: [{ type: "text", text: help(raw.topic) }], details: {} };
 				const params = { ...(raw as TeamWorkParams) };
 				// `comment` was commentId's name when only reading existed; an old session may still pass it.
 				if (params.action !== "comment" && params.comment !== undefined) {
@@ -272,7 +289,7 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 					}
 					default:
 						throw new TeamWorkRefusal(
-							`Unknown action ${String((params as { action: unknown }).action)}: use create, comment, edit, show, list, next, start, handoff, declare, pickup, comments, attachments, release, close, setup, decline, forget, labels, or claims.`,
+							`Unknown action ${String((params as { action: unknown }).action)}: use create, comment, edit, show, list, next, start, handoff, declare, pickup, comments, attachments, release, close, setup, decline, forget, labels, claims, or help.`,
 						);
 				}
 				return { content: [{ type: "text", text: result.text }], details: result.details };

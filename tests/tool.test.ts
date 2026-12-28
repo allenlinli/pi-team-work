@@ -39,18 +39,24 @@ test("only prompt.ts handles session events; only seam.ts answers the two pool r
 	}
 });
 
-test("the description and the parameters fit 5,000 characters and name every action (TWR-F011)", () => {
-	const { tool } = loadPi({});
+test("everyday steps fit 650 estimated tokens; help covers every action without a runner (TWR-F011)", async () => {
+	const { tool, call } = loadPi({});
 	const schema = JSON.stringify(tool.parameters);
 	const size = tool.description.length + schema.length;
-	assert.ok(size <= 5000, `team_work: ${tool.description.length} of ${size} characters`);
-	for (const action of [...EVERYDAY_ACTIONS, ...TICKET_ACTIONS, ...PROJECT_ACTIONS]) assert.match(tool.description, new RegExp(`\\b${action}\\b`));
-	const field = (name: string) => String(((tool.parameters as unknown as { properties: Record<string, { description?: string }> }).properties[name] ?? {}).description);
-	assert.match(tool.description, /setup, labels, decline.*team-work skill/);
+	assert.ok(size < 2600, `team_work: ${tool.description.length} of ${size} characters (was 4,995)`);
+	assert.deepEqual(tool.promptGuidelines ?? [], []);
+	for (const action of [...EVERYDAY_ACTIONS, "close", "help"]) assert.match(tool.description, new RegExp(`\\b${action}\\b`));
+	const { text } = await call({ action: "help" });
+	for (const action of [...EVERYDAY_ACTIONS, ...TICKET_ACTIONS, ...PROJECT_ACTIONS]) assert.match(text, new RegExp(`\\b${action}\\b`));
+	assert.match(tool.description, /team-work skill/);
 	assert.match(tool.description, /its own commit goes in tickets, even one/);
-	assert.match(field("status"), /Linear Done.*GitHub Closed/);
-	assert.match(field("assignee"), /Linear.*email/);
-	assert.match(field("label"), /all/);
+	assert.match(text, /Linear Done.*GitHub Closed/);
+	assert.match(text, /Linear.*email/);
+	assert.match(text, /edit replaces all/);
+	assert.match((await call({ action: "help", topic: "handoff" })).text, /signals:/);
+	const close = (await call({ action: "help", topic: "close" })).text;
+	assert.match(close, /tickets\[\]\.commit:/);
+	assert.doesNotMatch(close, /signals:/);
 	assert.match(schema, /"repos"/);
 	assert.match(schema, /"options"/);
 	assert.doesNotMatch(schema, /"tokenEnv"|"createLabels"|"role"/);
