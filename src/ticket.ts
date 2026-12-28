@@ -5,6 +5,7 @@
  */
 
 import { decode } from "@toon-format/toon";
+import { oneLine } from "./around.ts";
 import { isRecord, TeamWorkRefusal, type Ttt } from "./ttt.ts";
 
 export interface HandoffTest {
@@ -46,6 +47,8 @@ export interface TicketInfo {
 	description: string;
 	/** The ticket's status in this workspace's local cycle data (e.g. pending, in-progress); absent when it is not there. */
 	localStatus?: string;
+	/** Linear, from ttt 4.4.0: whether its team is one the workspace configures. */
+	teamConfigured?: boolean;
 }
 
 export interface TicketComment {
@@ -123,6 +126,7 @@ export function parseTicketDoc(raw: string): TicketDoc | undefined {
 			url: text(t.url),
 			description: text(t.description),
 			...(typeof t.localStatus === "string" && t.localStatus ? { localStatus: t.localStatus } : {}),
+			...(typeof t.teamConfigured === "boolean" ? { teamConfigured: t.teamConfigured } : {}),
 		},
 		...(typeof doc.risk === "string" ? { risk: doc.risk } : {}),
 		commentCount: comments.length,
@@ -140,6 +144,9 @@ export async function readTicket(ttt: Ttt, ticket: string): Promise<TicketDoc> {
 	return doc;
 }
 
+/** `KEY-42 (its title)`, so a mistyped number is seen. */
+export const named = (id: string, title: unknown): string => (typeof title === "string" && title.trim() ? `${id} (${oneLine(title, 120)})` : id);
+
 export function describeTicket(t: TicketInfo): string {
 	const assignees = t.assignees.length > 0 ? t.assignees.join(", ") : "nobody";
 	const labels = t.labels.length > 0 ? ` | labels: ${t.labels.join(", ")}` : "";
@@ -147,7 +154,7 @@ export function describeTicket(t: TicketInfo): string {
 	return [`${t.id}: ${t.title}`, `status: ${t.status} (${t.state})${priority} | assigned: ${assignees}${labels}`, ...(t.url ? [t.url] : [])].join("\n");
 }
 
-export function describeHandoff(h: Handoff): string {
+export function describeHandoff(h: Handoff, includeNext = true): string {
 	const lines = [`Handoff by ${h.by} at ${h.at}`, `branch: ${h.branch} @ ${h.head}`];
 	if (h.reviewed_head) lines.push(`review: ${h.review ?? "?"} on ${h.reviewed_head}`);
 	for (const t of h.tests) lines.push(`test: ${t.command} @ ${t.sha} = ${t.result}`);
@@ -155,6 +162,6 @@ export function describeHandoff(h: Handoff): string {
 	if (h.pr !== undefined) lines.push(`pr: ${h.pr}`);
 	if (h.order) lines.push(`order: ${h.order}`);
 	if (h.released) lines.push("released: the poster took back its claim");
-	lines.push(`next: ${h.next}`);
+	if (includeNext) lines.push(`next: ${h.next}`);
 	return lines.join("\n");
 }

@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { EVERYDAY_ACTIONS, PROJECT_ACTIONS, projectParams, TICKET_ACTIONS, type TeamWorkParams } from "../src/params.ts";
 import extension, { DESCRIPTION, TOOL_NAME } from "../src/index.ts";
 import { CAPS, capsToon, fakeTtt, loadPi, showToon } from "./helpers.ts";
 
@@ -36,6 +37,49 @@ test("only prompt.ts handles session events; only seam.ts answers the two pool r
 		}
 		assert.doesNotMatch(source, /\bpi\.(on|events\.on)\s*\(/, `${file} subscribes to an event`);
 	}
+});
+
+test("the description and the parameters fit 5,000 characters and name every action (TWR-F011)", () => {
+	const { tool } = loadPi({});
+	const schema = JSON.stringify(tool.parameters);
+	const size = tool.description.length + schema.length;
+	assert.ok(size <= 5000, `team_work: ${tool.description.length} of ${size} characters`);
+	for (const action of [...EVERYDAY_ACTIONS, ...TICKET_ACTIONS, ...PROJECT_ACTIONS]) assert.match(tool.description, new RegExp(`\\b${action}\\b`));
+	const field = (name: string) => String(((tool.parameters as unknown as { properties: Record<string, { description?: string }> }).properties[name] ?? {}).description);
+	assert.match(tool.description, /setup, labels, decline.*team-work skill/);
+	assert.match(tool.description, /its own commit goes in tickets, even one/);
+	assert.match(field("status"), /Linear Done.*GitHub Closed/);
+	assert.match(field("assignee"), /Linear.*email/);
+	assert.match(field("label"), /all/);
+	assert.match(schema, /"repos"/);
+	assert.match(schema, /"options"/);
+	assert.doesNotMatch(schema, /"tokenEnv"|"createLabels"|"role"/);
+});
+
+test("setup and labels take validated options, without copying their schema into the prompt", async () => {
+	const fake = fakeTtt([{ match: ["--version"], stdout: "3.20.0" }, { match: ["label", "--help"], stdout: "ttt label list, create, edit, bind" }]);
+	const pi = loadPi(fake.env);
+	for (const options of [{ source: "bogus" }, { shareProject: "no" }, { labels: { inReview: { name: { wrong: true } } } }, { token: "do-not-echo" }, { action: "decline" }]) {
+		await assert.rejects(pi.call({ action: "setup", options }), (e: Error) => /options/.test(e.message) && !e.message.includes("do-not-echo"));
+	}
+	await assert.rejects(pi.call({ action: "labels", options: { role: "bogus" } }), /options/);
+	assert.deepEqual(fake.calls(), []);
+	const setup = await pi.call({ action: "setup", options: { source: "local", team: "MP" } }, { cwd: fake.dir, hasUI: false });
+	assert.match(setup.text, /--team=MP/);
+	const edit = await pi.call({ action: "labels", options: { op: "edit", name: "wip", newName: "doing" } }, { hasUI: false });
+	assert.match(edit.text, /label edit wip --name=doing/);
+});
+
+test("project options use pi coercion, tolerate unrelated flat fields, reject mixed choices and name the invalid key without values", async () => {
+	const fields = { source: "github", shareProject: "true", tokenEnv: null, labels: { inProgress: { name: "wip", color: null } } };
+	for (const input of [{ ...fields, ticket: "", limit: 2 }, { options: fields }]) {
+		const parsed = projectParams({ action: "setup", ...input } as unknown as TeamWorkParams);
+		assert.deepEqual(parsed, { action: "setup", source: "github", shareProject: true, labels: { inProgress: { name: "wip" } } });
+	}
+	const pi = loadPi({});
+	await assert.rejects(pi.call({ action: "setup", source: "github", options: { source: "local" } }), /mix|both/i);
+	await assert.rejects(pi.call({ action: "setup", options: { labels: { inReview: { name: "X", typo: "not-a-key" } } } }), (e: Error) => /typo/.test(e.message) && /color/.test(e.message) && !e.message.includes("not-a-key"));
+	await assert.rejects(pi.call({ action: "labels", options: { op: "not-an-op" } }), (e: Error) => /op.*list.*create.*edit.*bind/.test(e.message) && !e.message.includes("not-an-op"));
 });
 
 test("the capability check runs once per workspace folder in a session", async () => {

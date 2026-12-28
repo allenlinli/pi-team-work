@@ -11,9 +11,11 @@ for (const action of ["pickup", "start"]) {
 	test(`${action} says when and why the work came back, in its text and in the seed`, async () => {
 		const w = world({ tickets: [MP1], sb: { items: [givenBack("MP-1", 2)] } });
 		const { text, details } = await w.call({ action, ticket: "MP-1" });
-		assert.match(text, new RegExp(`Came back to the pool 2 d ago \\(2026-12-22T12:00Z, p_givenback22\\): ${WHY}`));
+		if (action === "pickup") assert.match(text, new RegExp(`Came back to the pool 2 d ago \\(2026-12-22T12:00Z, p_givenback22\\): ${WHY}`));
+		else assert.ok(text.includes(`Came back to the pool on 2026-12-22T12:00Z (p_givenback22): ${WHY}`));
+		if (action === "start") assert.equal(text.split(WHY).length, 2);
 		assert.deepEqual(details.cameBack, { at: NOW - 2 * DAY, why: WHY, item: "p_givenback22" });
-		assert.match((details.todoSeed as Seed).description, new RegExp(`Do it\\.\\n\\nCame back to the pool .*${WHY}`));
+		assert.ok((details.todoSeed as Seed).description.endsWith(`Do it.\n\nCame back to the pool on 2026-12-22T12:00Z (p_givenback22): ${WHY}`));
 	});
 }
 
@@ -44,6 +46,53 @@ for (const [name, sb] of [["no sb", "none"], ["an sb that does not answer", { do
 		}
 	});
 }
+
+function reClaim(reclaimed?: boolean) {
+	return {
+		code: 0,
+		stdout: JSON.stringify({ v: 1, command: "claim", ok: true, data: { reclaimed, alreadyInProgress: ["MP-1"], claimed: [] } }),
+		stderr: "⚠️ Existing order\n👷 MP-1: Page\nNext: bun type-check && bun lint\n",
+	};
+}
+
+test("start on a re-claim names the main and the other computer, not a new claim", async () => {
+	const w = world({ tickets: [MP1], features: ["show-toon", "handoff", "json", "list-fields"], fail: { claim: reClaim(true) },
+		sb: { owners: { "MP-1": { owners: [main()] } }, box: { holds: ["MP-1"], limit: 1 } } });
+	const { text, details } = await w.call({ action: "start", ticket: "MP-1" });
+	assert.deepEqual(w.writes(), [["claim", "MP-1", "--json"]]);
+	assert.match(text, /Already yours since before: check who works on it/);
+	assert.match(text, /sb.*other main.*box-2/);
+	assert.match(text, /⚠️ Existing order/);
+	assert.doesNotMatch(text, /Claimed MP-1|👷|bun type-check/);
+	assert.equal(details.reclaimed, true);
+	assert.ok(details.todoSeed);
+	assert.deepEqual(w.slept, [5000]);
+});
+
+test("a silent device is named on re-claim", async () => {
+	const w = world({ tickets: [MP1], features: ["show-toon", "handoff", "list-fields"], fail: { claim: reClaim(true) }, sb: { box: { silent: true, limit: 1 } } });
+	assert.match((await w.call({ action: "start", ticket: "MP-1" })).text, /box-2: unknown \(no answer\)/);
+});
+
+test("a re-claim without sb or a complete answer reports unknown holders", async () => {
+	for (const sb of ["none", { down: true }, { owners: { "MP-1": { partial: ["todos"] } } }] as const) {
+		const w = world({ tickets: [MP1], features: ["show-toon", "handoff", "json", "list-fields"], fail: { claim: reClaim(true) }, sb });
+		const { text } = await w.call({ action: "start", ticket: "MP-1" });
+		assert.match(text, /Already yours since before/);
+		assert.match(text, /not known|unknown/i);
+		assert.doesNotMatch(text, /Claimed MP-1/);
+	}
+});
+
+test("an absent or false reclaimed field keeps the usual start even for an In Progress read", async () => {
+	for (const flag of [undefined, false]) {
+		const w = world({ tickets: [MP1], features: ["show-toon", "handoff", "json", "list-fields"], fail: { claim: reClaim(flag) } });
+		const { text } = await w.call({ action: "start", ticket: "MP-1" });
+		assert.match(text, /Claimed MP-1/);
+		assert.doesNotMatch(text, /Already yours|👷|bun type-check/);
+		assert.ok(!w.calls.some(c => c[1] === "owner"));
+	}
+});
 
 test("pickup hands back the todo seed and claims nothing", async () => {
 	const w = world({ tickets: [MP1] });

@@ -29,9 +29,9 @@ export interface Project {
 	mismatch?: string;
 }
 
-function git(cwd: string, args: string[]): Promise<string | undefined> {
+function git(cwd: string, args: string[], signal?: AbortSignal): Promise<string | undefined> {
 	return new Promise((resolve) => {
-		execFile("git", args, { cwd, timeout: GIT_TIMEOUT_MS, encoding: "utf8" }, (error, stdout) => resolve(error ? undefined : stdout.trim()));
+		execFile("git", args, { cwd, signal, timeout: GIT_TIMEOUT_MS, encoding: "utf8" }, (error, stdout) => resolve(error ? undefined : stdout.trim()));
 	});
 }
 
@@ -39,7 +39,7 @@ function git(cwd: string, args: string[]): Promise<string | undefined> {
 export function parseRemote(url: string): Remote | undefined {
 	const trimmed = url.trim();
 	const scp = trimmed.match(/^(?:[^@/\s]+@)?([^:/\s]+):(?!\/)(.+)$/);
-	const full = trimmed.match(/^[a-z+]+:\/\/(?:[^@/\s]+@)?([^/:\s]+)(?::\d+)?\/(.+)$/i);
+	const full = trimmed.match(/^[a-z+]+:\/\/(?:[^/\s]*@)?([^/:@\s]+)(?::\d+)?\/([^@]+)$/i);
 	const match = full ?? scp;
 	if (!match?.[1] || !match[2]) return undefined;
 	const path = match[2].replace(/\.git$/, "").replace(/\/+$/, "");
@@ -104,17 +104,17 @@ export function physicalCheckout(cwd: string): string | undefined {
  * redirect it to another project, so on a mismatch the folder keys by itself
  * and `mismatch` names git's answer (setup refuses then).
  */
-export async function resolveProject(cwd: string): Promise<Project> {
+export async function resolveProject(cwd: string, signal?: AbortSignal): Promise<Project> {
 	const physical = physicalCheckout(cwd);
 	if (!physical) return { key: projectKey(cwd), checkout: projectKey(cwd), git: false };
-	const top = await git(physical, ["rev-parse", "--show-toplevel"]);
+	const top = await git(physical, ["rev-parse", "--show-toplevel"], signal);
 	const realTop = top ? real(top) : undefined;
 	if (realTop !== physical) {
 		return { key: physical, checkout: physical, git: true, mismatch: top ?? "(no top folder)" };
 	}
-	const common = await git(physical, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+	const common = await git(physical, ["rev-parse", "--path-format=absolute", "--git-common-dir"], signal);
 	const main = (common && verifiedMain(physical, common)) ?? physical;
-	const url = await git(physical, ["remote", "get-url", "origin"]);
+	const url = await git(physical, ["remote", "get-url", "origin"], signal);
 	const remote = url ? parseRemote(url) : undefined;
 	return { key: projectKey(main), checkout: physical, git: true, ...(remote ? { remote } : {}) };
 }

@@ -48,7 +48,7 @@ export function statusNames(config: Record<string, unknown>) {
 }
 
 /** ` in mp (not read: web)`: ttt lists the tickets of the workspace's first team alone. */
-function scopeOf(config: Record<string, unknown>): string {
+export function scopeOf(config: Record<string, unknown>): string {
 	const team = text(config.team), others = Array.isArray(config.teams) ? config.teams.flatMap((t) => (text(t) && t !== team ? [oneLine(t, 40)] : [])) : [];
 	return team ? ` in ${oneLine(team, 40)}${others.length > 0 ? ` (not read: ${others.join(", ")})` : ""}` : "";
 }

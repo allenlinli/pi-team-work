@@ -6,6 +6,7 @@
 
 import { execFile } from "node:child_process";
 import { decode } from "@toon-format/toon";
+import { isAbort } from "./around.ts";
 
 export const REQUIRED_TTT = "3.18.0";
 export const REQUIRED_FEATURES = ["show-toon", "handoff"] as const;
@@ -19,6 +20,9 @@ export class TeamWorkRefusal extends Error {
 		this.name = "TeamWorkRefusal";
 	}
 }
+
+/** A run that ended before ttt could say what it did: out of time, or killed. */
+export class CutShort extends TeamWorkRefusal {}
 
 export interface RunResult {
 	code: number;
@@ -48,7 +52,9 @@ export const spawnRunner: Runner = (bin, args, { cwd, env, signal, timeout = TIM
 			(error, stdout, stderr) => {
 				if (error && typeof error.code !== "number") {
 					if (error.code === "ENOENT") reject(new TeamWorkRefusal(`${bin} was not found.`));
-					else if (error.killed) reject(new TeamWorkRefusal(`${bin} ${args[0] ?? ""} did not finish within ${timeout / 1000} s.`));
+					else if (error.killed) reject(new CutShort(`${bin} ${args[0] ?? ""} did not finish within ${timeout / 1000} s.`));
+					// Node's own message would repeat every argument, the posted text included.
+					else if (error.signal) reject(new CutShort(`${bin} ${args[0] ?? ""} was killed (${error.signal}).`));
 					else reject(error);
 					return;
 				}
@@ -74,9 +80,33 @@ export interface Capabilities {
 	workspace: Workspace | null;
 }
 
+/** The first ttt that lists each ability. */
+const SINCE = { "comment-file": "3.18.0", json: "3.22.0", "source-search": "4.4.0", "done-list": "4.4.0", "strict-labels": "4.4.0", "quick-action-guard": "4.4.0" } as const;
+export type Ability = keyof typeof SINCE;
+
+/** This ttt lacks an ability; once it is upgraded the same call works. */
+export class LacksAbility extends TeamWorkRefusal {}
+
+/** Refuses when this ttt lacks an ability the action needs, naming the version that has it. */
+export function requireAbilities(caps: Capabilities, action: string, needs: readonly Ability[], so = "Nothing ran."): void {
+	const missing = needs.filter((ability) => !caps.features.includes(ability));
+	if (!missing.length) return;
+	const since = missing.map((ability) => SINCE[ability]).sort(compareVersions).at(-1);
+	throw new LacksAbility(`${action} needs ttt >= ${since} (${missing.join(", ")}); this is ttt ${caps.ttt}. ${so} Upgrade with \`npm i -g team-toon-tack@^${since}\`.`);
+}
+
+/** All of a URL up to its last "@", written as %40 or not, and its query: a remote's URL may hold a token in either. */
+const bareUrl = (_url: string, scheme: string, rest: string) =>
+	// "https://example.com/@bob" names a page: one "@", at the start of a path segment, and no host after it.
+	scheme + (/^[\w-]+(?:\.[\w-]+)+(?::\d+)?\/(?:[^@%?#]*\/)?@[\w-]+(?:\/[^@%]*)?$/.test(rest) ? rest : rest.replace(/^.*(?:@|%40)/i, "")).replace(/[?#].*$/, "");
+
 /** The output of a failed run, for a refusal: stderr first, stdout when stderr is empty. */
 export function outputOf(result: RunResult): string {
-	const text = (result.stderr.trim() || result.stdout.trim()).replace(/^Error:\s*/, "");
+	const text = (result.stderr.trim() || result.stdout.trim())
+		.replace(/^Error:\s*/, "")
+		// A quote may stand in a password, and ends the URL below.
+		.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, "$1")
+		.replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^\s'"`]*)/gi, bareUrl);
 	return text || `exit ${result.code}`;
 }
 
@@ -168,11 +198,26 @@ export function createTtt(runner: Runner, env: NodeJS.ProcessEnv, cwd: string, s
 	};
 }
 
+/** Runs one write. Cut short, it may still have reached the tracker: the error says so with `unsure`. */
+export async function writing<T>(write: Promise<T>, unsure: string): Promise<T> {
+	try {
+		return await write;
+	} catch (error) {
+		if (isAbort(error)) throw new CutShort(`Stopped while ttt was writing. ${unsure}`);
+		if (error instanceof CutShort) throw new CutShort(`${error.message} ${unsure}`);
+		throw error;
+	}
+}
+
 const said = (value: unknown): value is string => typeof value === "string" && value.trim() !== "" && !value.includes("\0");
 
 /** The data of one `--json` run. Command and envelope version must match, else what ttt did is not known. */
 export async function dataOf(ttt: Ttt, args: string[], command: string): Promise<Record<string, unknown>> {
-	const result = await ttt.run([...args, "--json"]);
+	return resultData(await ttt.run([...args, "--json"]), command);
+}
+
+/** For actions that also need the original run's warnings. */
+export function resultData(result: RunResult, command: string): Record<string, unknown> {
 	let doc: unknown;
 	try { doc = JSON.parse(result.stdout); } catch { /* No usable envelope. */ }
 	if (isRecord(doc) && doc.v === 1 && doc.command === command) {

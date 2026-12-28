@@ -2,12 +2,12 @@
 
 [English](README.md)
 
-pi-team-work 為 [pi](https://pi.dev) 提供 `team_work` 工具，透過 [ttt（team-toon-tack）](https://github.com/wayne930242/team-toon-tack) 處理 GitHub、GitLab、Linear、Trello、It's a Plan 和本機看板的任務。交接留言記在任務上，包含分支、提交、驗證結果和下一步，讓另一個工作階段能從儲存庫的副本接手。
+pi-team-work 為 [pi](https://pi.dev) 提供 `team_work` 工具，透過 [ttt（team-toon-tack）](https://github.com/wayne930242/team-toon-tack) 處理 GitHub、GitLab、Linear、Trello、It's a Plan 和本機看板的任務，日常的建立、搜尋、留言、修改和結案都包含在內。交接留言記在任務上，包含分支、提交、驗證結果和下一步，讓另一個工作階段能從儲存庫的副本接手。
 
 ## 安裝
 
 ```bash
-npm install -g team-toon-tack@^3.21.0
+npm install -g team-toon-tack@^4.4.0
 pi install npm:pi-team-work
 ```
 
@@ -18,7 +18,7 @@ pi install npm:pi-team-work
 ### It's a Plan
 
 請使用在 `ttt capabilities --toon` 的 `sources` 欄位列出 `itsaplan` 的 ttt 版本。
-若要建立新工作區，請呼叫 `team_work action=setup source=itsaplan baseUrl=https://plan.example.com/api project=acme.MKT`，並換成自己的 REST API 根網址和專案識別碼（`<team>.<KEY>`）。
+若要建立新工作區，請呼叫 `team_work {"action":"setup","options":{"source":"itsaplan","baseUrl":"https://plan.example.com/api","project":"acme.MKT"}}`，並換成自己的 REST API 根網址和專案識別碼（`<team>.<KEY>`）。
 在 pi 的環境中設定 `ITSAPLAN_API_KEY`；若金鑰已存於其他環境變數，請用 `apiKeyEnv` 指定變數名稱。
 也可用 `webUrl` 指定任務連結所用的網頁網址，或用 `user` 指定專案成員的電子郵件或使用者名稱。
 
@@ -31,7 +31,13 @@ pi install npm:pi-team-work
 - `decline`：記錄這個專案不需要追蹤任務，保留既有工作區。
 - `forget`：清除已儲存的追蹤決定，不更動工作區。
 - `labels`：列出、新增、編輯或綁定工作區的 GitHub 或 GitLab 標籤。
-- `start`：讀取任務和最新交接，認領任務（可納入工單），並回傳建立待辦項目所需的資料。真正要動工時才執行。
+- `create`：建立任務，沒有指定時指派給你自己。回覆會附上建立待辦項目所需的資料；若傳入現有待辦的 ID，則會把任務連到那個待辦。
+- `comment`：用 `body` 或 `bodyFile` 張貼留言，例如進度說明。
+- `edit`：修改任務的標題、描述、標籤或優先序。
+- `show`：閱讀單張任務全文，附上最新交接和留言摘要。
+- `list`：搜尋任務，可依狀態、標籤、指派對象和優先序篩選，也查得到已結束的任務。
+- `next`：找出可以動工的 Todo 任務，不認領。
+- `start`：動工時才認領任務，可納入工單。回覆會列出認領前的狀態、已知的優先序、警告、最新交接、留言索引和建立待辦項目所需的資料。標題和網址只列在待辦資料裡。
 - `handoff`：預覽已核對驗證資料的交接留言，確認後才張貼。
 - `declare`：預覽並確認工作者的風險申報，不必為此再貼一份交接。`declare` 和 `handoff` 都接受 `risk`，例如 `medium @ <sha40> | scope: 結帳金額 | signals: 兩條付款路由`。請填入完整的提交識別碼。pi-team-work 採用 pi-anchorloop 3.15.0 以上版本的規則：程式碼審查看 `anchorloop` 技能的 **Review** 一節，風險補申報看 `integrating/playbooks/receive-car.md`。申報需要 ttt 3.23.0 以上，它的 `ttt capabilities --toon` 會列出 `risk-declaration`。
 - `pickup`：讀取最新申報和交接，比對交接與審查所記錄的提交是否仍是遠端分支的最新提交，不認領任務。它也會回傳建立待辦項目所需的資料，可以先排進清單，之後再認領。
@@ -39,18 +45,84 @@ pi install npm:pi-team-work
 - `attachments`：將任務內文和所有留言的附件下載到本機 pi 代理目錄，不更動任務。
 - `claims`：列出你名下停滯的任務，不更動任何一張。詳見[停滯的任務](#停滯的任務)。
 - `release`：任務的工作已經交回、又放了一天沒人接手時，把它從 In Progress 移回 Todo。
-- `close`：結束獨立任務；若任務屬於工單，合併後由負責寫入該工單的工作副本結單。
+- `close`：結束一張或多張獨立任務；若任務屬於工單，合併後由負責寫入該工單的工作副本結單。
+
+範例見[日常操作](#日常操作)。
+
+把 `setup` 和 `labels` 的欄位放在 `options` 裡，例如 `{"action":"setup","options":{"source":"local","team":"APP"}}` 或 `{"action":"labels","options":{"op":"list"}}`。
+完整欄位見 [team-work 技能](skills/team-work/SKILL.md#setting-a-project-up)。
+
+ttt 回傳 `reclaimed: true`，表示這張任務原本就在你名下，狀態已是 In Progress。
+這時 `start` 會透過 pi-straw-boss 查本機和其他裝置上有誰在做，查不到時會說明。
+請先核對，避免重複動工。
 
 `start` 和 `pickup` 會列出最近十則留言，每則附上 ID、作者、時間、字數和首行預覽。
 動手前，先讀完最新一次交接後的留言；更早的留言若看來與任務有關，也要打開全文。
-用 `team_work action=comments ticket=SKALD-42` 可讀取最新留言（預設為 `comment=last`），指定 `comment=<id>` 則可讀取該則全文。
+用 `team_work action=comments ticket=SKALD-42` 可讀取最新留言（預設為 `commentId=last`），指定 `commentId=<id>` 則可讀取該則全文。
 留言旁的迴紋針數字是附件數量。若 ttt 提供 `attachments` 功能，讀取全文時也會下載附件並列出本機路徑；只要文字可傳入 `download=false`。
 舊版 ttt 不下載檔案，工具會改列文字中的網址。
-往前翻頁時，將這一頁最舊的留言 ID 填入 `list=true before=<id>`；每頁預設十則，可用 `limit` 調整。
+往前翻頁時，將這一頁最舊的留言 ID 填入 `before=<id>`；每頁預設十則，可用 `limit` 調整。只傳 `limit` 會列出最新的幾則。
 
 任務留言提到人時，請用對方在看板上的顯示名稱；GitHub 和 GitLab 則用登入名稱。
 工作區設有單一使用者且能查到名稱時，`start` 和 `pickup` 會在 `currentUserDisplayName` 回傳這個名稱。
-`handoff`、`declare` 和 `close` 的留言若出現「老闆」或「the boss」，工具會拒絕執行，不會預覽或張貼。
+會張貼文字的操作都先檢查內容。有下列情況就拒絕，不會預覽或張貼：
+
+- 用「老闆」或「the boss」稱呼真人，例如「等老闆確認」。遊戲裡的 boss 不受影響。
+- 含有機密：私鑰、常見格式的權杖、帶密碼的網址、`Authorization` 標頭、`NAME_TOKEN=value`、`password: value`（不分大小寫），或名稱像權杖、金鑰、密碼的環境變數值。拒絕訊息只寫出符合哪條規則，不會重複機密內容。`<token>` 這類佔位文字、`op://` 參照，以及密碼與帳號相同的網址可以通過。
+- 含有交接或風險申報區塊，因為之後的工作階段會信任這些內容。請改用會先請你確認的 `handoff` 或 `declare`。
+
+## 日常操作
+
+```json
+{"action":"create","title":"擲骰漏算修正值","body":"重現步驟：…","label":"bug","todo":12}
+{"action":"comment","ticket":"SKALD-42","body":"解析器完成，接著做介面。"}
+{"action":"list","query":"地圖標記","status":"Closed","limit":20}
+{"action":"close","tickets":[
+  {"ticket":"MP-1","commit":"abc1234","repo":"apps/web","message":"修正總額計算。"},
+  {"ticket":"MP-2","commit":"def5678","repo":"apps/api","messageFile":"notes/mp-2.md"}]}
+```
+
+在工作區設定的專案裡，這些操作不會跳出確認視窗，沒有介面時也能執行。
+下列三種情況仍會先問你，沒有介面時就不會張貼：
+
+- Linear 任務所屬的團隊不在工作區的 `config.teams` 裡。已設定團隊的任務都算自己的，包括同事的任務。ttt 4.4.0 以前無法判斷團隊，所以在 Linear 上留言、修改和結案都會先問。`create` 的 `parent` 也依同樣規則先問。
+- 工作區沒有同步過的 Trello 卡片，因為它可能屬於別的看板。
+- 在你還沒完成個人設定的專案副本裡寫入。
+
+GitHub 和 GitLab 的工作區只能寫入一個儲存庫，其他儲存庫的任務會遭拒。
+在 Linear 上可以直接用 issue 網址指定任務；別的 Linear 工作區的網址會遭拒。
+在 GitLab 上，行首若是 `/close` 這類快速操作，GitLab 會直接執行，所以含有這種行的文字會遭拒。請把該行縮排，或放進反引號或程式碼區塊。
+`comment`、`edit` 和 `close` 的回覆會寫出任務的 ID 和標題。寫入若中途停止，回覆會提醒可能已經生效，並說明怎麼確認。
+
+- `create`：`assignee` 填 ttt 設定裡的使用者代號，或填 `none` 表示不指派。傳入 `todo` 時，回覆會附上把待辦連到任務的指令。
+- `edit`：`label` 會取代所有標籤；只要有一個標籤不存在，就不會修改。
+- `list`：沒有 `query` 時列出你所有未結束狀態的任務，包括 In Review 和 Backlog；`assignee: "any"` 列出所有人的，`status` 可查已結束的。狀態名稱以追蹤來源為準，例如 Linear 的 Done、GitHub 的 Closed。`label` 可用逗號分隔多個標籤，任務必須全部都有。來源沒有的名稱會回報錯誤，並列出可用的名稱。有 `query` 時會搜尋所有人、所有狀態的任務。文字搜尋支援 Linear、GitHub 和 GitLab。預設列出 20 張。
+- `close` 搭配 `tickets`：每張任務各有自己的說明，也可以附上自己的提交和該提交所在的工作目錄，沒有人認領過的任務也能結案。一張失敗不影響其他張，回覆會先列出需要處理的任務。已取消的任務會遭拒；如果工作其實已經完成，請先重新開啟。只有一張任務、但有自己的提交時，也請用 `tickets`。未結束的工單裡的任務會遭拒，請單獨用 `mergedSha` 結案。
+
+`list`、搭配 `tickets` 的 `close` 和標籤修改需要 ttt 4.4.0 以上版本（`ttt capabilities --toon` 會列出 `source-search`、`done-list` 和 `strict-labels`）；`create`、`comment` 和其他修改需要 3.22.0。在 GitLab 上，凡是張貼 `body` 的操作，以及會張貼 `message` 的單張 `close`，都需要 4.4.0（`quick-action-guard`）。版本太舊時，工具會拒絕並寫出需要的版本。
+
+## 找下一張任務
+
+`team_work {"action":"next","limit":10}` 會查目前 ttt 工作區的所有週期。
+若要把幾個工作區的任務一起排序，請用 `repos` 傳入資料夾清單，家目錄可寫成 `~`。
+每個工作區只查第一個團隊和第一個 Todo 狀態，回覆會列出沒查的團隊和狀態。
+同一張任務出現在不同儲存庫時，工具會逐一查證，只列一次。
+先查緊急和高優先序，不足時再查中，最後才查低和未設優先序的任務。
+優先序相同時，先列較早到期的，沒有期限的排在後面；期限相同就先列較早建立的。
+預設列出 10 張。
+
+候選清單只列指派給你或尚未指派的任務，別人的只計數。
+Trello 清單看不出成員身分，因此只查尚未指派的卡片。
+排在前面卻沒入選的任務會附上原因：子任務尚未結束、有其他任務阻擋、工作區或子模組的遠端有同一任務的分支，或本機 pi-straw-boss 查到有人持有或已排入待辦清單。
+即使有人在做母任務，子任務仍可入選，回覆會附上母任務編號及查到的持有人。
+工具會查詢所有已設定的遠端分支名稱，不會執行 `git fetch`，未設定遠端和查詢失敗會分開說明。
+GitHub 分支名稱若不含完整任務編號，必須有一段以議題號碼加連字號開頭，例如 `42-fix`；工具不會把 `fix/42`、`issue-43` 和 `gh-45-x` 視為對應的任務分支。
+若來源沒提供相依資料，回覆會註明缺少哪些欄位；本機看板上相依關係不明的任務不會入選。
+查詢失敗或 ttt 回傳的清單不完整時，會列出來源並排除受影響的任務。
+未安裝 pi-straw-boss 時，只列候選任務，並註明持有人不明。
+整次查詢限時 10 秒，查本機持有人最多 60 次，含母任務。
+這項操作不詢問其他裝置，也不認領任務。
+`next` 需要 ttt 4.3.0 以上版本，且 `ttt capabilities --toon` 必須列有 `list-fields`。
 
 ## 停滯的任務
 
@@ -110,4 +182,4 @@ ttt 提供 `work-store` 功能時，`start`、`pickup` 和 `claims` 每天會替
 
 ## 安全
 
-執行設定、張貼交接留言或風險申報，以及變更標籤前，都會先請你確認。`release` 不需確認，它只在上述條件成立時改一個狀態。權杖值不會顯示；`tokenEnv` 和 `apiKeyEnv` 只接受環境變數名稱。對任務追蹤來源的寫入一律透過 ttt；其他外部指令只查詢 Git、追蹤來源、pi-straw-boss 或程式碼託管平台，例如 `pickup`、`claims` 和 `release` 會擷取任務的遠端分支。
+執行設定、張貼交接留言或風險申報，以及變更標籤前，都會先請你確認。在自己的專案裡建立、修改、結束任務和留言不需確認，例外情況見[日常操作](#日常操作)。`release` 也不需確認，它只在上述條件成立時改一個狀態。權杖值不會顯示；`tokenEnv` 和 `apiKeyEnv` 只接受環境變數名稱。對任務追蹤來源的寫入一律透過 ttt；其他外部指令只查詢 Git、追蹤來源、pi-straw-boss 或程式碼託管平台，例如 `pickup`、`claims` 和 `release` 會擷取任務的遠端分支。

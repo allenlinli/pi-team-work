@@ -148,17 +148,36 @@ export function readWorkspace(dir: string, paths: TttPaths = legacyPaths(dir)): 
 }
 
 /**
- * Every name the one current user goes by at the source, folded; empty when there is none, or more than one.
- * ttt names an It's a Plan assignee by email alone, so there a display name or username that reads like
- * another member's email must not count.
+ * The fields of a configured user that ttt may name an assignee by. It names an It's a Plan assignee by
+ * email alone, so there a display name or username that reads like another member's email must not count.
  */
+function nameFields(paths: TttPaths): readonly string[] {
+	const source = [readToon(paths.project)?.source, readToon(paths.config)?.source].find(isRecord);
+	return source?.type === "itsaplan" ? ["email"] : ["id", "email", "login", "displayName"];
+}
+
+/** Every name the one current user goes by at the source, folded; empty when there is none, or more than one. */
 export function currentUserNames(paths: TttPaths): string[] {
 	const current = readToon(paths.local)?.current_user, keys = Array.isArray(current) ? current.map(String) : str(current) ? [String(current)] : [];
 	if (keys.length !== 1) return [];
 	const users = readToon(paths.config)?.users, entry = isRecord(users) ? users[keys[0]!] : undefined;
-	const source = [readToon(paths.project)?.source, readToon(paths.config)?.source].find(isRecord);
-	const fields = source?.type === "itsaplan" ? ["email"] : ["id", "email", "login", "displayName"];
-	return isRecord(entry) ? fields.flatMap((field) => str(entry[field])?.toLowerCase() ?? []) : [];
+	return isRecord(entry) ? nameFields(paths).flatMap((field) => str(entry[field])?.toLowerCase() ?? []) : [];
+}
+
+/** Listing uses all configured accounts, unlike writes that require one person. */
+export function listingNames(paths: TttPaths, current: unknown): string[] | undefined {
+	const keys = Array.isArray(current) ? current : [current];
+	const users = readToon(paths.config)?.users;
+	if (!keys.length || !isRecord(users)) return undefined;
+	const names = new Set<string>(), fields = nameFields(paths);
+	for (const key of keys) {
+		const entry = typeof key === "string" ? users[key] : undefined;
+		if (!isRecord(entry)) return undefined;
+		const values = fields.flatMap(field => str(entry[field])?.toLowerCase() ?? []);
+		if (!values.length) return undefined;
+		for (const value of values) names.add(value);
+	}
+	return [...names];
 }
 
 /** Where the workspace `dir`'s files are; without one, the legacy layout. */

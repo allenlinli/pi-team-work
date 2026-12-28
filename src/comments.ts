@@ -60,6 +60,6 @@ export function describeIndex(ticket: string, index: Index): string {
 	if (!index.entries.length) return `${ticket}: no older comments.`;
 	const lines = [`Comments (${index.entries.length} of ${index.total}, newest first):`];
 	for (const c of index.entries) lines.push(`${commentHeader(c)} | ${c.length} chars${c.handoffBlock ? " [handoff block]" : ""} 📎${c.attachmentCount} | ${c.preview}`);
-	if (index.older) lines.push(`${index.older} older, read with team_work action=comments ticket=${ticket} list=true before=${index.entries.at(-1)!.id}`);
+	if (index.older) lines.push(`${index.older} older, read with team_work action=comments ticket=${ticket} before=${index.entries.at(-1)!.id}`);
 	return lines.join("\n");
 }

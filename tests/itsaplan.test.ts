@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { encode } from "@toon-format/toon";
 import { readDecision, writeDecision } from "../src/decisions.ts";
 import { createTeamWork } from "../src/index.ts";
+import { projectParams } from "../src/params.ts";
 import { SECTION } from "../src/prompt.ts";
 import { givenBack, userClaim, userRecord, world } from "./claims-world.ts";
 import { capsToon, fakeTtt, gitRepo, loadPi, type Rule, routingRunner, showToon } from "./helpers.ts";
@@ -63,16 +64,15 @@ const inits = (fake: ReturnType<typeof fakeTtt>) => fake.work().filter((argv) =>
 
 test("the tool's source list offers itsaplan, with the instance and project parameters", () => {
 	const { pi } = setupPi(clone().paths);
-	const { properties } = JSON.parse(JSON.stringify(pi.tool.parameters));
-	assert.ok(properties.source.enum.includes("itsaplan"), "the source enum includes itsaplan");
-	for (const name of ["baseUrl", "apiKeyEnv", "webUrl"]) assert.ok(Object.hasOwn(properties, name), `${name} is a parameter`);
-	assert.match(properties.project.description, /<team>\.<KEY>/);
+	assert.match(pi.tool.description, /It's a Plan/);
+	const options = { source: "itsaplan", baseUrl: BASE_URL, project: REF, webUrl: "https://plan.example.com", apiKeyEnv: "WORK_PLAN_KEY" } as const;
+	assert.deepEqual(projectParams({ action: "setup", options }), { action: "setup", ...options });
 });
 
 test("setup of itsaplan runs init with the API root and project, shows where the key goes, and records the project", async () => {
 	const c = clone();
 	const { fake, pi } = setupPi(c.paths);
-	const { text, details } = await pi.call({ action: "setup", source: "itsaplan", baseUrl: `${BASE_URL}/`, project: REF, user: "alice@example.com", webUrl: "https://plan.example.com/" }, { cwd: c.work, answer: true });
+	const { text, details } = await pi.call({ action: "setup", options: { source: "itsaplan", baseUrl: `${BASE_URL}/`, project: REF, user: "alice@example.com", webUrl: "https://plan.example.com/" } }, { cwd: c.work, answer: true });
 	assert.deepEqual(inits(fake), [["init", "--source", "itsaplan", "-y", `--base-url=${BASE_URL}`, `--project=${REF}`, "--web-url=https://plan.example.com", "--user=alice@example.com", "--api-key-env=ITSAPLAN_API_KEY", "--no-share-project"]]);
 	const message = pi.confirms[0]?.message ?? "";
 	assert.match(message, /Source: itsaplan/);
@@ -90,7 +90,7 @@ test("setup of itsaplan runs init with the API root and project, shows where the
 test("setup of itsaplan refuses a ttt build that does not advertise the source", async () => {
 	const c = clone();
 	const { fake, pi } = setupPi(c.paths, KEY_ENV, SUPPORTED_SOURCES.filter((source) => source !== "itsaplan"));
-	await assert.rejects(pi.call({ action: "setup", source: "itsaplan", baseUrl: BASE_URL, project: REF }, { cwd: c.work, answer: true }), /ttt.*lists itsaplan/);
+	await assert.rejects(pi.call({ action: "setup", options: { source: "itsaplan", baseUrl: BASE_URL, project: REF } }, { cwd: c.work, answer: true }), /ttt.*lists itsaplan/);
 	assert.deepEqual(inits(fake), []);
 	assert.equal(pi.confirms.length, 0);
 });
@@ -98,7 +98,7 @@ test("setup of itsaplan refuses a ttt build that does not advertise the source",
 test("setup of itsaplan passes a named key variable by name, only when it is set and is not a value", async () => {
 	const c = clone();
 	const { fake, pi } = setupPi(c.paths, { WORK_PLAN_KEY: "plan-key-value-2" });
-	await pi.call({ action: "setup", source: "itsaplan", baseUrl: BASE_URL, project: REF, apiKeyEnv: "WORK_PLAN_KEY", shareProject: true }, { cwd: c.work, answer: true });
+	await pi.call({ action: "setup", options: { source: "itsaplan", baseUrl: BASE_URL, project: REF, apiKeyEnv: "WORK_PLAN_KEY", shareProject: true } }, { cwd: c.work, answer: true });
 	assert.ok(inits(fake)[0]?.includes("--api-key-env=WORK_PLAN_KEY"));
 	assert.ok(inits(fake)[0]?.includes("--share-project"));
 	assert.match(pi.confirms[0]?.message ?? "", /Auth: WORK_PLAN_KEY from the environment/);
@@ -106,7 +106,7 @@ test("setup of itsaplan passes a named key variable by name, only when it is set
 	const keyShapedLikeName = "LOOKS_LIKE_A_VARIABLE";
 	for (const apiKeyEnv of ["NOT_SET_KEY", keyShapedLikeName, "lower_case"]) {
 		const again = setupPi(c.paths, { WORK_PLAN_KEY: keyShapedLikeName, [keyShapedLikeName]: "fake-other-value" });
-		await assert.rejects(again.pi.call({ action: "setup", source: "itsaplan", baseUrl: BASE_URL, project: REF, apiKeyEnv }, { cwd: c.work, answer: true }), (error: Error) => {
+		await assert.rejects(again.pi.call({ action: "setup", options: { source: "itsaplan", baseUrl: BASE_URL, project: REF, apiKeyEnv } }, { cwd: c.work, answer: true }), (error: Error) => {
 			assert.match(error.message, /apiKeyEnv/);
 			assert.ok(!error.message.includes(keyShapedLikeName));
 			return true;
@@ -133,18 +133,18 @@ test("setup of itsaplan refuses what ttt would, before anything runs", async () 
 	];
 	for (const [params, pattern] of cases) {
 		const { fake, pi } = setupPi(c.paths);
-		await assert.rejects(pi.call({ action: "setup", source: "itsaplan", ...params }, { cwd: c.work, answer: true }), pattern);
+		await assert.rejects(pi.call({ action: "setup", options: { source: "itsaplan", ...params } }, { cwd: c.work, answer: true }), pattern);
 		assert.deepEqual(inits(fake), []);
 		assert.equal(pi.confirms.length, 0);
 	}
 	const { pi } = setupPi(c.paths, {});
-	await assert.rejects(pi.call({ action: "setup", source: "itsaplan", baseUrl: BASE_URL, project: REF }, { cwd: c.work, answer: true }), /ITSAPLAN_API_KEY/);
+	await assert.rejects(pi.call({ action: "setup", options: { source: "itsaplan", baseUrl: BASE_URL, project: REF } }, { cwd: c.work, answer: true }), /ITSAPLAN_API_KEY/);
 });
 
 test("a baseUrl or apiKeyEnv for another source is refused", async () => {
 	const c = clone();
 	const { fake, pi } = setupPi(c.paths);
-	await assert.rejects(pi.call({ action: "setup", source: "local", baseUrl: BASE_URL }, { cwd: c.work, answer: true }), /baseUrl, apiKeyEnv, and webUrl are for itsaplan/);
+	await assert.rejects(pi.call({ action: "setup", options: { source: "local", baseUrl: BASE_URL } }, { cwd: c.work, answer: true }), /baseUrl, apiKeyEnv, and webUrl are for itsaplan/);
 	assert.deepEqual(inits(fake), []);
 });
 
@@ -153,7 +153,7 @@ test("a baseUrl or apiKeyEnv for another source is refused", async () => {
 test("a shared itsaplan project gets personal-only init, pinned to the shared API root and project", async () => {
 	const c = clone(SHARED_PROJECT);
 	const { fake, pi } = setupPi(c.paths);
-	const { text, details } = await pi.call({ action: "setup", user: "alice@example.com" }, { cwd: c.work, answer: true });
+	const { text, details } = await pi.call({ action: "setup", options: { user: "alice@example.com" } }, { cwd: c.work, answer: true });
 	assert.deepEqual(inits(fake), [["init", "--source", "itsaplan", "-y", `--base-url=${BASE_URL}`, `--project=${REF}`, "--user=alice@example.com", "--api-key-env=ITSAPLAN_API_KEY"]]);
 	const message = pi.confirms[0]?.message ?? "";
 	assert.match(message, /Shared target: itsaplan project acme\.MKT at https:\/\/plan\.example\.com\/api/);
@@ -168,7 +168,7 @@ test("personal setup of a shared itsaplan project needs the key variable, and a 
 	const c = clone(SHARED_PROJECT);
 	await assert.rejects(setupPi(c.paths, {}).pi.call({ action: "setup" }, { cwd: c.work, answer: true }), /ITSAPLAN_API_KEY/);
 	const { fake, pi } = setupPi(c.paths, { WORK_PLAN_KEY: "plan-key-value-3" });
-	await pi.call({ action: "setup", apiKeyEnv: "WORK_PLAN_KEY" }, { cwd: c.work, answer: true });
+	await pi.call({ action: "setup", options: { apiKeyEnv: "WORK_PLAN_KEY" } }, { cwd: c.work, answer: true });
 	assert.deepEqual(inits(fake), [["init", "--source", "itsaplan", "-y", `--base-url=${BASE_URL}`, `--project=${REF}`, "--api-key-env=WORK_PLAN_KEY"]]);
 });
 
@@ -183,7 +183,7 @@ for (const [name, params, pattern] of [
 	test(`personal setup of a shared itsaplan project refuses ${name}, and nothing runs`, async () => {
 		const c = clone(SHARED_PROJECT);
 		const { fake, pi } = setupPi(c.paths);
-		await assert.rejects(pi.call({ action: "setup", ...params }, { cwd: c.work, answer: true }), pattern);
+		await assert.rejects(pi.call({ action: "setup", options: { ...params } }, { cwd: c.work, answer: true }), pattern);
 		assert.deepEqual(inits(fake), []);
 		assert.equal(pi.confirms.length, 0);
 	});
