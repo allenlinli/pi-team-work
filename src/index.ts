@@ -46,8 +46,8 @@ export type { TeamWorkParams } from "./params.ts";
 export const TOOL_NAME = "team_work";
 
 export const DESCRIPTION = [
-	"Use for workspace tickets instead of gh/glab/ttt. No dialog in own projects: create title (+body, todo to link); comment ticket + body; edit ticket + title/body/priority/label (replaces all); close merged work with ticket + message. bodyFile instead of body. A ticket with its own commit goes in tickets, even one: [{ticket,commit,message}]. Work order: close alone with mergedSha from its writer.",
-	"show ticket; list query, status (open by default), label, assignee, priority, limit. start claims ticket when work begins. Keep todo seed metadata. Check holders if already yours; never retry a refused claim. handoff/declare require confirmation. setup/labels/decline/forget: read team-work skill first. Never pass tokens. action:help, optional topic for fields and other steps.",
+	"Use for workspace tickets instead of gh/glab/ttt. No dialog in own projects: create title (+body, todo to link, priority 1 urgent–4 low, 0 none, assignee none for nobody; default you); comment ticket + body; edit ticket + title/body/priority/label (replaces all). bodyFile instead of body. close: choose ONE form. A ticket with its own commit goes in tickets, even one: {action:'close',tickets:[{ticket,commit,repo,message}]} ONLY. Otherwise ticket + message; work order: ticket + mergedSha from writer.",
+	"show ticket; list query, status (tracker names; omit status with query to search all, otherwise open), label (match all), assignee any for everyone, priority, limit. pickup reads the latest handoff without claiming. comments reads newest; limit gives previews. handoff: ticket, branch, head, next, tests; release:true gives up claim. action:release is NOT a handoff. start claims ticket when work begins. Keep todo seed metadata. Check holders if already yours; never retry a refused claim. handoff/declare require confirmation. setup/labels/decline/forget: read team-work skill first. Never pass tokens. action:help, optional topic for fields and other steps.",
 ].join(" ");
 
 const ACTION_HELP = [
@@ -59,15 +59,22 @@ const ACTION_HELP = [
 	"setup, labels, decline and forget manage tracking: read the team-work skill first.",
 ].join(" ");
 
+const HANDOFF_FIELDS = ["order", "branch", "head", "risk", "next", "reviewedHead", "review", "tests", "blockers", "pr", "release"] as const;
+
 function help(topic?: string): string {
 	const key = topic?.trim().toLowerCase();
 	const everyday = Object.entries(FIELDS).filter(([action]) => !key || action === key);
 	const names = new Set<string>(everyday.flatMap(([, fields]) => fields));
+	if (key === "handoff") for (const name of HANDOFF_FIELDS) names.add(name);
+	if (key === "comments" || key === "next") names.add("limit");
+	if (key === "comments" || key === "attachments") names.add("download");
 	const fields = FIELD_HELP.filter(line => {
-		const name = line.split(":", 1)[0]!;
-		return !key || name.toLowerCase() === key || names.has(name.split("[", 1)[0]!);
+		const [name, prefix] = line.split(":", 2);
+		const fieldTopic = key !== "release" && key !== "next" && name!.toLowerCase() === key;
+		return !key || fieldTopic || names.has(name!.split("[", 1)[0]!) || prefix?.trim().split(", ").includes(key);
 	});
-	return [ACTION_HELP, ...everyday.map(([action, args]) => `${action}: ${args.join(", ")}`), ...(fields.length ? fields : FIELD_HELP)].join("\n");
+	const actions = key ? ACTION_HELP.split(/(?<=\.) /).filter(line => line.toLowerCase().split(/\W+/).includes(key)).join(" ") : ACTION_HELP;
+	return [actions, ...everyday.map(([action, args]) => `${action}: ${args.join(", ")}`), ...fields].filter(Boolean).join("\n") || "Unknown topic. Call action:help without topic for all actions and fields.";
 }
 
 function required(params: TeamWorkParams, names: (keyof TeamWorkParams)[]): void {
@@ -164,6 +171,9 @@ export function createTeamWork(options: TeamWorkOptions = {}) {
 			async execute(_toolCallId, raw, signal, _onUpdate, ctx) {
 				if (raw.action === "help") return { content: [{ type: "text", text: help(raw.topic) }], details: {} };
 				const params = { ...(raw as TeamWorkParams) };
+				if (params.action === "release" && HANDOFF_FIELDS.some(field => params[field] !== undefined)) {
+					throw new TeamWorkRefusal("release does not post a handoff. Use action:handoff with release:true to pass unfinished work and give up the claim.");
+				}
 				// `comment` was commentId's name when only reading existed; an old session may still pass it.
 				if (params.action !== "comment" && params.comment !== undefined) {
 					params.commentId ??= params.comment;
